@@ -1,0 +1,193 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Web.Script.Serialization;
+
+namespace Prisma
+{
+    public class PinItem
+    {
+        public string Name { get; set; }
+        public string Target { get; set; }   // caminho (exe/lnk/pasta) ou "shell:AppsFolder\<id>"
+        public string Exe { get; set; }      // exe resolvido, para casar com janelas abertas
+        public string Aumid { get; set; }
+    }
+
+    public class Reminder
+    {
+        public string Label { get; set; }
+        public string Emoji { get; set; }
+        public int Minutes { get; set; }
+        public bool Enabled { get; set; }
+    }
+
+    public class Settings
+    {
+        public List<PinItem> Pins { get; set; }
+        public List<string> Widgets { get; set; }
+        public List<Reminder> Reminders { get; set; }
+        public List<string> ProjectRoots { get; set; }
+        public Dictionary<string, int> Launches { get; set; }
+        public List<string> AutoPinSeen { get; set; }
+        public int IconSize { get; set; }
+        public bool Magnify { get; set; }
+        public bool AutoHide { get; set; }
+        public bool Island { get; set; }
+        public bool WinKeySearch { get; set; }
+        public bool ShowRunning { get; set; }
+        public bool HideTaskbar { get; set; }
+        public bool FirstRunDone { get; set; }
+        public string GitHubUser { get; set; }
+        public string Notes { get; set; }
+        public int TimerMinutes { get; set; }
+        public string WallpaperKind { get; set; }   // system, image, video, live
+        public string Wallpaper { get; set; }
+        public bool Greeting { get; set; }
+        public bool AgentHooks { get; set; }
+        public string Assistant { get; set; }       // claude, chatgpt
+        public string DisplayName { get; set; }
+        public bool PrismaNotify { get; set; }
+        public List<string> MutedBanners { get; set; }
+        public bool AltTab { get; set; }
+        public bool ClipHistory { get; set; }
+        public List<string> Snippets { get; set; }
+        public bool UiSounds { get; set; }
+        public bool GameHud { get; set; }
+        public bool CommandNotify { get; set; }
+        public string AskModel { get; set; }       // "" (padrao do Claude Code) ou "haiku" (rapido)
+        public bool GamesInDock { get; set; }
+        public string Mode { get; set; }           // "", dev, game
+        public string PrevWallKind { get; set; }
+        public string PrevWall { get; set; }
+
+        public Settings()
+        {
+            Pins = new List<PinItem>();
+            Widgets = new List<string> { "clock", "week", "reminder", "agents", "dev", "media" };
+            Reminders = new List<Reminder>
+            {
+                new Reminder { Label = "Beber água", Emoji = "💧", Minutes = 30, Enabled = true },
+                new Reminder { Label = "Descansar a vista", Emoji = "👀", Minutes = 20, Enabled = false },
+                new Reminder { Label = "Alongar", Emoji = "🧘", Minutes = 60, Enabled = false }
+            };
+            ProjectRoots = new List<string>();
+            Launches = new Dictionary<string, int>();
+            AutoPinSeen = new List<string>();
+            IconSize = 52;
+            Magnify = true;
+            AutoHide = false;
+            Island = true;
+            WinKeySearch = true;
+            ShowRunning = true;
+            HideTaskbar = true;
+            TimerMinutes = 25;
+            WallpaperKind = "system";
+            Greeting = true;
+            AgentHooks = true;
+            Assistant = "claude";
+            Notes = "";
+            PrismaNotify = true;
+            MutedBanners = new List<string>();
+            AltTab = true;
+            ClipHistory = true;
+            Snippets = new List<string>();
+            UiSounds = true;
+            GameHud = true;
+            CommandNotify = true;
+            AskModel = "";
+            GamesInDock = true;
+            Mode = "";
+        }
+    }
+
+    public static class Config
+    {
+        public static Settings S = new Settings();
+        public static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Brand.Data);
+        static string FilePath { get { return Path.Combine(Dir, "shell.json"); } }
+        public static event Action Changed;
+
+        public static void Load()
+        {
+            try
+            {
+                if (File.Exists(FilePath))
+                {
+                    var js = new JavaScriptSerializer();
+                    var s = js.Deserialize<Settings>(File.ReadAllText(FilePath));
+                    if (s != null)
+                    {
+                        if (s.Pins == null) s.Pins = new List<PinItem>();
+                        if (s.Widgets == null) s.Widgets = new Settings().Widgets;
+                        if (s.Reminders == null || s.Reminders.Count == 0) s.Reminders = new Settings().Reminders;
+                        if (s.ProjectRoots == null) s.ProjectRoots = new List<string>();
+                        if (s.Launches == null) s.Launches = new Dictionary<string, int>();
+                        if (s.AutoPinSeen == null) s.AutoPinSeen = new List<string>();
+                        if (s.MutedBanners == null) s.MutedBanners = new List<string>();
+                        if (s.Snippets == null) s.Snippets = new List<string>();
+                        if (s.IconSize < 36 || s.IconSize > 72) s.IconSize = 52;
+                        S = s;
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Write("config load: " + ex.Message); }
+        }
+
+        public static void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                var js = new JavaScriptSerializer();
+                File.WriteAllText(FilePath + ".tmp", js.Serialize(S));
+                if (File.Exists(FilePath)) File.Delete(FilePath);
+                File.Move(FilePath + ".tmp", FilePath);
+            }
+            catch (Exception ex) { Log.Write("config save: " + ex.Message); }
+        }
+
+        public static void Touch()
+        {
+            Save();
+            var h = Changed;
+            if (h != null) h();
+        }
+
+        public static void CountLaunch(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            key = key.ToLowerInvariant();
+            int n;
+            S.Launches.TryGetValue(key, out n);
+            S.Launches[key] = n + 1;
+            Save();
+        }
+
+        public static int Launches(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return 0;
+            int n;
+            S.Launches.TryGetValue(key.ToLowerInvariant(), out n);
+            return n;
+        }
+    }
+
+    public static class Log
+    {
+        static readonly object gate = new object();
+        public static void Write(string s)
+        {
+            try
+            {
+                lock (gate)
+                {
+                    Directory.CreateDirectory(Config.Dir);
+                    string p = Path.Combine(Config.Dir, "shell.log");
+                    if (File.Exists(p) && new FileInfo(p).Length > 512 * 1024) File.Delete(p);
+                    File.AppendAllText(p, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + Environment.NewLine);
+                }
+            }
+            catch { }
+        }
+    }
+}

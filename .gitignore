@@ -1,0 +1,6 @@
+out/
+ui/
+*.log
+*.user
+.vs/
+Thumbs.db

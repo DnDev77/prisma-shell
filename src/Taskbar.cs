@@ -1,0 +1,129 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace Prisma
+{
+    // Esconde a barra de tarefas do Explorer (e devolve ao sair, mesmo em caso de erro).
+    public static class ExplorerTaskbar
+    {
+        static int savedState = -1;
+        public static bool Hidden;
+
+        static IntPtr Tray() { return Native.FindWindow("Shell_TrayWnd", null); }
+
+        public static void Hide()
+        {
+            IntPtr tray = Tray();
+            if (tray == IntPtr.Zero) return;
+            var abd = new APPBARDATA();
+            abd.cbSize = Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = tray;
+            if (savedState < 0) savedState = (int)Native.SHAppBarMessage(Native.ABM_GETSTATE, ref abd);
+            abd.lParam = new IntPtr(Native.ABS_AUTOHIDE | Native.ABS_ALWAYSONTOP);
+            Native.SHAppBarMessage(Native.ABM_SETSTATE, ref abd);
+            Native.ShowWindow(tray, Native.SW_HIDE);
+            IntPtr h = IntPtr.Zero;
+            while ((h = Native.FindWindowEx(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                Native.ShowWindow(h, Native.SW_HIDE);
+            Hidden = true;
+        }
+
+        // Chamado periodicamente: o Explorer as vezes reexibe a barra (ex.: ao abrir o Iniciar).
+        public static void Enforce()
+        {
+            if (!Hidden) return;
+            IntPtr tray = Tray();
+            if (tray != IntPtr.Zero && Native.IsWindowVisible(tray)) Hide();
+        }
+
+        public static void Restore()
+        {
+            if (!Hidden) return;
+            Hidden = false;
+            IntPtr tray = Tray();
+            if (tray == IntPtr.Zero) return;
+            var abd = new APPBARDATA();
+            abd.cbSize = Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = tray;
+            abd.lParam = new IntPtr(savedState < 0 ? (int)Native.ABS_ALWAYSONTOP : savedState);
+            Native.SHAppBarMessage(Native.ABM_SETSTATE, ref abd);
+            Native.ShowWindow(tray, Native.SW_SHOW);
+            IntPtr h = IntPtr.Zero;
+            while ((h = Native.FindWindowEx(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                Native.ShowWindow(h, Native.SW_SHOW);
+        }
+    }
+
+    // Registra o Dock como "app bar" para as janelas maximizadas pararem acima dele (como no macOS).
+    public class AppBar
+    {
+        readonly IntPtr hwnd;
+        public readonly uint CallbackMessage;
+        bool registered;
+        public event Action<bool> FullscreenChanged;
+        public event Action PositionChanged;
+        public int ReservedPx;
+
+        public AppBar(IntPtr h)
+        {
+            hwnd = h;
+            CallbackMessage = Native.RegisterWindowMessage("PrismaDockAppBarMessage");
+        }
+
+        APPBARDATA Data()
+        {
+            var abd = new APPBARDATA();
+            abd.cbSize = Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = hwnd;
+            return abd;
+        }
+
+        public void Register()
+        {
+            if (registered) return;
+            var abd = Data();
+            abd.uCallbackMessage = CallbackMessage;
+            registered = Native.SHAppBarMessage(Native.ABM_NEW, ref abd) != 0;
+        }
+
+        public void Reserve(int heightPx)
+        {
+            ReservedPx = heightPx;
+            if (!registered) Register();
+            if (!registered) return;
+            RECT work;
+            RECT mon = Native.PrimaryMonitor(out work);
+            var abd = Data();
+            abd.uEdge = Native.ABE_BOTTOM;
+            abd.rc.Left = mon.Left; abd.rc.Right = mon.Right;
+            abd.rc.Bottom = mon.Bottom; abd.rc.Top = mon.Bottom - heightPx;
+            Native.SHAppBarMessage(Native.ABM_QUERYPOS, ref abd);
+            abd.rc.Top = abd.rc.Bottom - heightPx;
+            Native.SHAppBarMessage(Native.ABM_SETPOS, ref abd);
+        }
+
+        public void Remove()
+        {
+            if (!registered) return;
+            var abd = Data();
+            Native.SHAppBarMessage(Native.ABM_REMOVE, ref abd);
+            registered = false;
+        }
+
+        public void Handle(IntPtr wParam, IntPtr lParam)
+        {
+            uint code = (uint)wParam.ToInt64();
+            if (code == Native.ABN_POSCHANGED)
+            {
+                if (ReservedPx > 0) Reserve(ReservedPx);
+                var p = PositionChanged;
+                if (p != null) p();
+            }
+            else if (code == Native.ABN_FULLSCREENAPP)
+            {
+                var f = FullscreenChanged;
+                if (f != null) f(lParam != IntPtr.Zero);
+            }
+        }
+    }
+}
