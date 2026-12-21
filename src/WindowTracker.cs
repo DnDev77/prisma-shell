@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Windows.Threading;
 
 namespace Prisma
@@ -27,6 +28,7 @@ namespace Prisma
         static DispatcherTimer debounce, safety;
         static readonly Dictionary<uint, string> exeCache = new Dictionary<uint, string>();
         static readonly Dictionary<uint, string> pkgCache = new Dictionary<uint, string>();
+        static readonly Dictionary<IntPtr, string> aumidCache = new Dictionary<IntPtr, string>();
         static readonly uint selfPid = (uint)Process.GetCurrentProcess().Id;
 
         public static void Start()
@@ -60,6 +62,7 @@ namespace Prisma
         public static void Refresh()
         {
             var list = new List<AppWindow>();
+            var seen = new HashSet<IntPtr>();
             IntPtr shellWin = Native.GetShellWindow();
             Native.EnumWindows(delegate(IntPtr h, IntPtr l)
             {
@@ -72,7 +75,11 @@ namespace Prisma
                 string exe;
                 if (!exeCache.TryGetValue(pid, out exe)) { exe = Native.ProcessPath(pid); exeCache[pid] = exe; }
                 w.Exe = exe;
-                w.Aumid = Native.WindowAumid(h);
+                // o AUMID da janela vem por COM e quase nunca muda: guarda por janela
+                string am;
+                if (!aumidCache.TryGetValue(h, out am)) { am = Native.WindowAumid(h); aumidCache[h] = am; }
+                seen.Add(h);
+                w.Aumid = am;
                 if (w.Aumid == null)
                 {
                     string pk;
@@ -84,6 +91,7 @@ namespace Prisma
                 return true;
             }, IntPtr.Zero);
             if (exeCache.Count > 400) { exeCache.Clear(); pkgCache.Clear(); }
+            foreach (var dead in aumidCache.Keys.Where(k => !seen.Contains(k)).ToList()) aumidCache.Remove(dead);
             Windows = list;
             Foreground = Native.GetForegroundWindow();
             var c = Changed;

@@ -453,9 +453,10 @@ namespace Prisma
             sel = (i + results.Count) % results.Count;
             for (int k = 0; k < rows.Children.Count; k++)
             {
+                // o titulo "SUGESTOES" tambem e filho da lista: compara pelo indice do resultado, nao pela posicao
                 var row = rows.Children[k] as Border;
-                if (row == null) continue;
-                bool on = k == sel;
+                if (row == null || !(row.Tag is int)) continue;
+                bool on = (int)row.Tag == sel;
                 row.Background = on ? Theme.B(Theme.AccentRgb, 70) : Brushes.Transparent;
                 row.BorderBrush = on ? SelRim : Brushes.Transparent;
             }
@@ -555,7 +556,7 @@ namespace Prisma
             badge.Margin = new Thickness(12, 0, 14, 0);
             Grid.SetColumn(badge, 2);
             g.Children.Add(badge);
-            var b = new Border { Child = g, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Margin = new Thickness(0, 1, 0, 1), Cursor = Cursors.Hand };
+            var b = new Border { Child = g, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Margin = new Thickness(0, 1, 0, 1), Cursor = Cursors.Hand, Tag = index };
             b.MouseEnter += delegate { if (sel != index) Select(index); };
             b.MouseLeftButtonUp += delegate { Execute(index, (Keyboard.Modifiers & ModifierKeys.Control) != 0); };
             return b;

@@ -122,9 +122,11 @@ namespace Prisma
                     return IntPtr.Zero;
                 });
                 Place();
+                // outra janela "sempre no topo" ativada depois passaria por cima: volta pra frente a cada troca de janela
+                WindowTracker.Changed += Raise;
             };
             poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
-            poll.Tick += delegate { Poll(); };
+            poll.Tick += delegate { Poll(); if (++pollCount % 14 == 0) Raise(); };
             poll.Start();
             eqTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
             eqTimer.Tick += delegate { Equalizer(); };
@@ -151,6 +153,7 @@ namespace Prisma
             Modes.Changed += delegate { if (modeLabel != null) modeLabel.Text = Modes.Quiet ? "Sair do jogo" : "Jogo"; };
             ApplyConfig();
             Frame(true);
+            FitHeight();
         }
 
         public void ApplyConfig()
@@ -161,6 +164,15 @@ namespace Prisma
         }
 
         public void SetFullscreen(bool fs) { fullscreen = fs; ApplyConfig(); }
+
+        int pollCount;
+
+        // HWND_TOPMOST de novo, sem mover, redimensionar nem ativar
+        public void Raise()
+        {
+            if (hwnd == IntPtr.Zero || !IsVisible || fullscreen) return;
+            Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
+        }
 
         void Place()
         {
@@ -746,6 +758,7 @@ namespace Prisma
         {
             if (animating) return;
             animating = true;
+            if (Height != H) Height = H;   // altura cheia so enquanto anima
             lastFrame = DateTime.Now;
             CompositionTarget.Rendering += OnRender;
         }
@@ -761,7 +774,15 @@ namespace Prisma
             bool done = Math.Abs(goalW - curW) < 0.3 && Math.Abs(goalH - curH) < 0.3 && Math.Abs(vW) < 1 && Math.Abs(vH) < 1;
             if (done) { curW = goalW; curH = goalH; vW = vH = 0; }
             Frame(false);
-            if (done) { animating = false; CompositionTarget.Rendering -= OnRender; }
+            if (done) { animating = false; CompositionTarget.Rendering -= OnRender; FitHeight(); }
+        }
+
+        // janela transparente e redesenhada inteira a cada quadro (equalizador, hover...):
+        // parada, ela fica so da altura da forma + sombra, em vez dos 250 px
+        void FitHeight()
+        {
+            double want = Math.Ceiling(Math.Max(curH, goalH) * IS + 40);
+            if (want < H && Math.Abs(Height - want) > 0.5) Height = want;
         }
 
         void Frame(bool first)
