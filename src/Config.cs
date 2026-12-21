@@ -23,6 +23,7 @@ namespace Prisma
 
     public class Settings
     {
+        public const int CurrentVersion = 2;
         public List<PinItem> Pins { get; set; }
         public List<string> Widgets { get; set; }
         public List<Reminder> Reminders { get; set; }
@@ -32,7 +33,8 @@ namespace Prisma
         public int IconSize { get; set; }
         public bool Magnify { get; set; }
         public bool AutoHide { get; set; }
-        public bool ReserveDockSpace { get; set; }   // janelas maximizadas param acima do Dock (padrao: o Dock flutua por cima)
+        public bool ReserveDockSpace { get; set; }   // janelas maximizadas param acima do Dock (padrao: ligado)
+        public int SettingsVersion { get; set; }     // migracoes de padroes antigos
         public bool Island { get; set; }
         public bool WinKeySearch { get; set; }
         public bool ShowRunning { get; set; }
@@ -89,6 +91,8 @@ namespace Prisma
             IconSize = 52;
             Magnify = true;
             AutoHide = false;
+            ReserveDockSpace = true;
+            SettingsVersion = CurrentVersion;
             Island = true;
             WinKeySearch = true;
             ShowRunning = true;
@@ -137,9 +141,13 @@ namespace Prisma
                 if (File.Exists(FilePath))
                 {
                     var js = new JavaScriptSerializer();
-                    var s = js.Deserialize<Settings>(File.ReadAllText(FilePath));
+                    string raw = File.ReadAllText(FilePath);
+                    var s = js.Deserialize<Settings>(raw);
                     if (s != null)
                     {
+                        // arquivo antigo (sem versao): antes o Dock flutuava sobre as janelas e cobria o fim dos apps maximizados
+                        if (!raw.Contains("\"SettingsVersion\"")) s.SettingsVersion = 1;
+                        if (s.SettingsVersion < 2) { s.ReserveDockSpace = true; s.SettingsVersion = Settings.CurrentVersion; Save(s); }
                         if (s.Pins == null) s.Pins = new List<PinItem>();
                         if (s.Widgets == null) s.Widgets = new Settings().Widgets;
                         if (s.Reminders == null || s.Reminders.Count == 0) s.Reminders = new Settings().Reminders;
@@ -159,13 +167,15 @@ namespace Prisma
             catch (Exception ex) { Log.Write("config load: " + ex.Message); }
         }
 
-        public static void Save()
+        public static void Save() { Save(S); }
+
+        static void Save(Settings s)
         {
             try
             {
                 Directory.CreateDirectory(Dir);
                 var js = new JavaScriptSerializer();
-                File.WriteAllText(FilePath + ".tmp", js.Serialize(S));
+                File.WriteAllText(FilePath + ".tmp", js.Serialize(s));
                 if (File.Exists(FilePath)) File.Delete(FilePath);
                 File.Move(FilePath + ".tmp", FilePath);
             }

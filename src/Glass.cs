@@ -36,6 +36,26 @@ namespace Prisma
             catch (Exception ex) { Log.Write("snapshot: " + ex.Message); return null; }
         }
 
+        // Mesma captura, devolvendo tambem a imagem nitida (fundo da Home em tela cheia, que e uma janela opaca).
+        public static BitmapSource Snapshot(int x, int y, int w, int h, out BitmapSource sharp)
+        {
+            sharp = null;
+            try
+            {
+                if (w < 4 || h < 4) return null;
+                using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    using (var g = Graphics.FromImage(bmp))
+                        g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h), CopyPixelOperation.SourceCopy);
+                    var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    try { sharp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, data.Scan0, data.Stride * h, data.Stride); sharp.Freeze(); }
+                    finally { bmp.UnlockBits(data); }
+                    return Process(bmp, 10, 1.45);
+                }
+            }
+            catch (Exception ex) { Log.Write("snapshot: " + ex.Message); return null; }
+        }
+
         // Imagem de arquivo cobrindo w x h (como "Preencher"), já desfocada. Usada nas capturas públicas.
         public static BitmapSource FromFile(string path, int w, int h)
         {

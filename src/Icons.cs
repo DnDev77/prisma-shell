@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
@@ -85,6 +89,16 @@ namespace Prisma
 
         static ImageSource Extract(string parsing, int size, int flags)
         {
+            // app da Store: o Windows devolve o logo "com placa" (quadrado na cor do app); usa o PNG sem placa do pacote
+            if (flags == ICONONLY && parsing.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) && parsing.IndexOf('!') > 0)
+            {
+                try
+                {
+                    var pk = Packaged(parsing.Substring("shell:AppsFolder\\".Length), size);
+                    if (pk != null) return pk;
+                }
+                catch (Exception ex) { Log.Write("icone pacote " + parsing + ": " + ex.Message); }
+            }
             IShellItemImageFactory f = null;
             try
             {
@@ -97,6 +111,121 @@ namespace Prisma
             }
             catch (Exception ex) { Log.Write("icon " + parsing + ": " + ex.Message); return null; }
             finally { if (f != null) Marshal.ReleaseComObject(f); }
+        }
+
+        // ------------------------------------------------------------ apps empacotados (Store / MSIX)
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetPackagesByPackageFamily(string family, ref uint count, IntPtr[] fullNames, ref uint bufferLength, char[] buffer);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetPackagePathByFullName(string fullName, ref uint length, StringBuilder path);
+
+        // Pasta(s) instaladas da familia: o pacote principal e os de recursos (escalas/idiomas).
+        static List<string> PackageDirs(string family)
+        {
+            var dirs = new List<string>();
+            uint count = 0, len = 0;
+            GetPackagesByPackageFamily(family, ref count, null, ref len, null);
+            if (count == 0 || len == 0) return dirs;
+            var names = new IntPtr[count];
+            var buf = new char[len];
+            if (GetPackagesByPackageFamily(family, ref count, names, ref len, buf) != 0) return dirs;
+            var full = new List<string>();
+            int start = 0;
+            for (int i = 0; i < buf.Length; i++) if (buf[i] == '\0') { if (i > start) full.Add(new string(buf, start, i - start)); start = i + 1; }
+            foreach (var fn in full)
+            {
+                uint pl = 0;
+                GetPackagePathByFullName(fn, ref pl, null);
+                if (pl == 0) continue;
+                var sb = new StringBuilder((int)pl);
+                if (GetPackagePathByFullName(fn, ref pl, sb) == 0 && Directory.Exists(sb.ToString())) dirs.Add(sb.ToString());
+            }
+            // pacotes de recursos ficam ao lado do principal, com o mesmo nome e "split" no meio
+            foreach (var d in dirs.ToList())
+            {
+                try
+                {
+                    string parent = Path.GetDirectoryName(d), leaf = Path.GetFileName(d);
+                    string name = leaf.Split('_')[0], pub = leaf.Substring(leaf.LastIndexOf('_') + 1);
+                    foreach (var o in Directory.GetDirectories(parent, name + "_*_" + pub))
+                        if (!dirs.Contains(o, StringComparer.OrdinalIgnoreCase)) dirs.Add(o);
+                }
+                catch { }
+            }
+            return dirs;
+        }
+
+        static ImageSource Packaged(string aumid, int size)
+        {
+            int bang = aumid.IndexOf('!');
+            string family = aumid.Substring(0, bang), appId = aumid.Substring(bang + 1);
+            var dirs = PackageDirs(family);
+            string root = dirs.FirstOrDefault(d => File.Exists(Path.Combine(d, "AppxManifest.xml")));
+            if (root == null) return null;
+
+            // Square44x44Logo do <Application Id=...> (o prefixo do namespace varia: uap, m2...)
+            var doc = System.Xml.Linq.XDocument.Load(Path.Combine(root, "AppxManifest.xml"));
+            var appEl = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Application" && (string)e.Attribute("Id") == appId);
+            if (appEl == null) return null;
+            var ve = appEl.Descendants().FirstOrDefault(e => e.Name.LocalName == "VisualElements");
+            if (ve == null) return null;
+            string logo = (string)ve.Attribute("Square44x44Logo") ?? (string)ve.Attribute("Square30x30Logo");
+            if (string.IsNullOrEmpty(logo)) return null;
+            string bg = ((string)ve.Attribute("BackgroundColor") ?? "").Trim();
+            bool transparentBg = bg.Length == 0 || bg.Equals("transparent", StringComparison.OrdinalIgnoreCase);
+
+            string rel = Path.GetDirectoryName(logo) ?? "", baseName = Path.GetFileNameWithoutExtension(logo), ext = Path.GetExtension(logo);
+            var unplated = new List<KeyValuePair<int, string>>();
+            var light = new List<KeyValuePair<int, string>>();
+            var scaled = new List<KeyValuePair<int, string>>();
+            var rxUn = new Regex("^" + Regex.Escape(baseName) + @"\.targetsize-(\d+)_altform-unplated" + Regex.Escape(ext) + "$", RegexOptions.IgnoreCase);
+            var rxLight = new Regex("^" + Regex.Escape(baseName) + @"\.targetsize-(\d+)_altform-lightunplated" + Regex.Escape(ext) + "$", RegexOptions.IgnoreCase);
+            var rxScale = new Regex("^" + Regex.Escape(baseName) + @"\.(?:targetsize-(\d+)|scale-(\d+))" + Regex.Escape(ext) + "$", RegexOptions.IgnoreCase);
+            foreach (var d in dirs)
+            {
+                string folder = Path.Combine(d, rel);
+                if (!Directory.Exists(folder)) continue;
+                foreach (var file in Directory.GetFiles(folder, baseName + "*" + ext))
+                {
+                    string fn = Path.GetFileName(file);
+                    Match m;
+                    if ((m = rxUn.Match(fn)).Success) unplated.Add(new KeyValuePair<int, string>(int.Parse(m.Groups[1].Value), file));
+                    else if ((m = rxLight.Match(fn)).Success) light.Add(new KeyValuePair<int, string>(int.Parse(m.Groups[1].Value), file));
+                    else if ((m = rxScale.Match(fn)).Success)
+                    {
+                        // scale-200 de um logo 44x44 = 88 px
+                        int px = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 44 * int.Parse(m.Groups[2].Value) / 100;
+                        scaled.Add(new KeyValuePair<int, string>(px, file));
+                    }
+                }
+            }
+            string pick = Best(unplated, size) ?? Best(light, size);
+            // sem versao "sem placa": a normal so serve se o fundo do app e transparente (senao o Windows pinta o quadrado)
+            if (pick == null && transparentBg)
+            {
+                pick = Best(scaled, size);
+                if (pick == null && File.Exists(Path.Combine(root, logo))) pick = Path.Combine(root, logo);
+            }
+            return pick == null ? null : LoadPng(pick, size);
+        }
+
+        // menor imagem que ainda cobre o tamanho pedido; senao a maior que existir
+        static string Best(List<KeyValuePair<int, string>> c, int size)
+        {
+            if (c.Count == 0) return null;
+            var ok = c.Where(x => x.Key >= size).OrderBy(x => x.Key).FirstOrDefault();
+            return ok.Value ?? c.OrderByDescending(x => x.Key).First().Value;
+        }
+
+        static ImageSource LoadPng(string path, int size)
+        {
+            var bi = new BitmapImage();
+            bi.BeginInit();
+            bi.CacheOption = BitmapCacheOption.OnLoad;
+            bi.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            bi.UriSource = new Uri(path);
+            bi.EndInit();
+            if (bi.PixelWidth > size * 1.5) { bi = new BitmapImage(); bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.DecodePixelWidth = size; bi.UriSource = new Uri(path); bi.EndInit(); }
+            bi.Freeze();
+            return bi;
         }
 
         static BitmapSource FromHBitmap(IntPtr hbm)

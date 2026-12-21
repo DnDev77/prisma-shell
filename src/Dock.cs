@@ -50,6 +50,10 @@ namespace Prisma
         readonly Border label = new Border();
         readonly TextBlock labelText;
         readonly TranslateTransform slide = new TranslateTransform();
+        // a janela cobre so uma faixa em volta da pilula (janela transparente e redesenhada inteira a cada quadro);
+        // as coordenadas internas continuam relativas ao monitor inteiro, deslocadas por bandShift
+        readonly TranslateTransform bandShift = new TranslateTransform();
+        double bandX = -1, bandW, monLeft;
         readonly List<DockItem> list = new List<DockItem>();
         DockItem launcher, trash;
         IntPtr hwnd;
@@ -63,7 +67,7 @@ namespace Prisma
         double pillX, pillY, pillW;
         DispatcherTimer tick;
         int tickCount;
-        bool trashFull;
+        bool trashFull, trashBusy;
         DockItem dropTarget;
 
         public DockWindow()
@@ -106,7 +110,10 @@ namespace Prisma
             label.Opacity = 0;
             label.IsHitTestVisible = false;
 
-            root.RenderTransform = slide;
+            var tg = new TransformGroup();
+            tg.Children.Add(bandShift);
+            tg.Children.Add(slide);
+            root.RenderTransform = tg;
             // a sombra fica num recorte que exclui o miolo da pilula: assim o vidro real nao escurece
             shadowHost.IsHitTestVisible = false;
             shadowHost.Children.Add(shadow);
@@ -152,6 +159,12 @@ namespace Prisma
             }
             catch (Exception ex) { Log.Write("dock vidro: " + ex.Message); backdrop = null; realGlass = false; }
             IsVisibleChanged += delegate { SyncBackdrop(); };
+            WindowTracker.Changed += delegate
+            {
+                if (hiddenForFullscreen || !IsVisible) return;
+                Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
+                SyncBackdrop();
+            };
             Configure();
             tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             tick.Tick += delegate { OnTick(); };
@@ -203,10 +216,11 @@ namespace Prisma
             RECT work;
             monitor = Native.PrimaryMonitor(out work);
             WinW = monitor.Width / scale;
-            Left = monitor.Left / scale;
+            monLeft = monitor.Left / scale;
+            bandX = -1;
             Top = (App.TakeOver ? monitor.Bottom : work.Bottom) / scale - WinH;
-            Width = WinW;
             Height = WinH;
+            FitBand();
             root.Width = WinW; root.Height = WinH;
             // por padrao o Dock flutua sobre as janelas (como no macOS); reservar a faixa e opcional
             if (App.TakeOver && !Config.S.AutoHide && Config.S.ReserveDockSpace) appBar.Reserve((int)Math.Ceiling((PillH + BottomMargin + 4) * scale));
@@ -340,7 +354,11 @@ namespace Prisma
         {
             int px = (int)Math.Min(256, Math.Ceiling(MaxS * scale * 1.1));
             px = px <= 64 ? 64 : (px <= 96 ? 96 : (px <= 128 ? 128 : 256));
-            var img = Icons.Get(parsing, px, Icons.ICONONLY);
+            ImageSource img = null;
+            // app empacotado aberto mas casado so pelo exe: prefere o icone do pacote (sem a placa colorida)
+            if (it.Aumid != null && it.Aumid.IndexOf('!') > 0 && (parsing == null || !parsing.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase)))
+                img = Icons.Get("shell:AppsFolder\\" + it.Aumid, px, Icons.ICONONLY);
+            if (img == null) img = Icons.Get(parsing, px, Icons.ICONONLY);
             if (img == null && it.Exe != null) img = Icons.Get(it.Exe, px, Icons.ICONONLY);
             it.Icon.Source = img;
         }
@@ -483,10 +501,22 @@ namespace Prisma
             }
             double content = x - Gap;
             pillW = content + PadX * 2;
+            if (!animating) FitBand();
             pillX = Math.Round((WinW - pillW) / 2);
             pillY = WinH - BottomMargin - PillH;
             double radius = Math.Round(PillH * 0.36);
 
+            bool same = pillX == lastPillX && pillW == lastPillW && pillY == lastPillY && radius == pillRadius && glassTop.Equals(Canvas.GetTop(glass)) && !double.IsNaN(lastPillX);
+            if (!same) PlacePill(radius);
+            SyncBackdrop();
+            PlaceItems();
+        }
+
+        double lastPillX = double.NaN, lastPillW, lastPillY, glassTop = double.NaN;
+
+        void PlacePill(double radius)
+        {
+            lastPillX = pillX; lastPillW = pillW; lastPillY = pillY; glassTop = Canvas.GetTop(glass);
             foreach (var b in new[] { shadow, tint, grain, sheen, rim })
             {
                 Canvas.SetLeft(b, pillX); Canvas.SetTop(b, pillY);
@@ -503,8 +533,10 @@ namespace Prisma
             shadowHost.Clip = new CombinedGeometry(GeometryCombineMode.Exclude,
                 new RectangleGeometry(new Rect(-80, -80, WinW + 160, WinH + 160)),
                 new RectangleGeometry(new Rect(pillX, pillY, pillW, PillH), radius, radius));
-            SyncBackdrop();
+        }
 
+        void PlaceItems()
+        {
             foreach (var it in list)
             {
                 if (it.Visual != null && it.Visual.Visibility != Visibility.Visible) continue;
@@ -531,6 +563,18 @@ namespace Prisma
             }
         }
 
+        // largura da faixa: pilula em repouso + o quanto a ampliacao pode crescer + folga para sombra e rotulo
+        void FitBand()
+        {
+            double want = Math.Min(WinW, Math.Ceiling(RestWidth(S) + (MaxS - S) * 4 + 300));
+            double x = Math.Round((WinW - want) / 2);
+            if (Math.Abs(want - bandW) < 1 && Math.Abs(x - bandX) < 1) return;
+            bandW = want; bandX = x;
+            Left = monLeft + bandX;
+            Width = bandW;
+            bandShift.X = -bandX;
+        }
+
         double ItemWidth(DockItem it)
         {
             if (it.Kind == ItemKind.Widget) return it.Widget.Width;
@@ -553,7 +597,7 @@ namespace Prisma
             lastFrame = now;
             POINT p;
             Native.GetCursorPos(out p);
-            double mx = p.X / scale - Left, my = p.Y / scale - Top - slide.Y;
+            double mx = p.X / scale - monLeft, my = p.Y / scale - Top - slide.Y;
             // centros em repouso (todos com tamanho S)
             double x = 0;
             foreach (var it in list)
@@ -837,13 +881,28 @@ namespace Prisma
 
         void UpdateTrash(bool force)
         {
-            var info = new SHQUERYRBINFO();
-            info.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(SHQUERYRBINFO));
-            Native.SHQueryRecycleBin(null, ref info);
-            bool full = info.i64NumItems > 0;
-            if (!force && full == trashFull && trash.Icon.Source != null) return;
-            trashFull = full;
-            trash.Icon.Source = Assets.Trash(full);
+            // consultar a lixeira pode demorar (varios discos): fora da thread da interface
+            if (trashBusy) return;
+            trashBusy = true;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool full = false;
+                try
+                {
+                    var info = new SHQUERYRBINFO();
+                    info.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(SHQUERYRBINFO));
+                    Native.SHQueryRecycleBin(null, ref info);
+                    full = info.i64NumItems > 0;
+                }
+                catch { }
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    trashBusy = false;
+                    if (!force && full == trashFull && trash.Icon.Source != null) return;
+                    trashFull = full;
+                    trash.Icon.Source = Assets.Trash(full);
+                }));
+            });
         }
 
         int fullscreenTicks;

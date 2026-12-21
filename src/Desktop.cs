@@ -407,6 +407,8 @@ namespace Prisma
         readonly bool full;
         readonly double pw, ph, m, r, k;
         readonly Image backdrop = new Image { Stretch = Stretch.Fill };
+        readonly Image sharp = new Image { Stretch = Stretch.Fill };   // tela cheia: captura nitida por baixo do fade
+        UIElement fade;                                                  // o que aparece/some (painel em tela cheia, a janela no cartao)
         readonly TextBox box = new TextBox();
         readonly TextBlock hello, ask, hint, action, dayBig, timeT, monthT, mediaT, watermark, barLabel;
         readonly StackPanel stats = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -426,8 +428,27 @@ namespace Prisma
             watcher = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
             watcher.Tick += delegate { Check(); };
             watcher.Start();
+            // reage na hora em que a ultima janela minimiza/fecha (o timer acima fica so de reserva);
+            // espera a animacao de minimizar acabar para a captura do fundo nao pegar a janela sumindo
+            var soon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(230) };
+            soon.Tick += delegate { soon.Stop(); Check(); };
+            WindowTracker.Changed += delegate
+            {
+                if (Desktop.Empty()) { if (!soon.IsEnabled) soon.Start(); }
+                else { soon.Stop(); Check(); }
+            };
             var first = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.2) };
-            first.Tick += delegate { first.Stop(); sawWindows = true; Check(); };
+            first.Tick += delegate
+            {
+                first.Stop();
+                // cria a janela antes de precisar: a primeira abertura nao paga o custo de montar tudo
+                if (inst == null && !App.RenderOnly)
+                {
+                    try { inst = new HomeWindow(Config.S.HomeFull, 0, 0); new WindowInteropHelper(inst).EnsureHandle(); }
+                    catch (Exception ex) { Log.Write("home pre-criacao: " + ex.Message); inst = null; }
+                }
+                sawWindows = true; Check();
+            };
             first.Start();
         }
 
@@ -648,8 +669,17 @@ namespace Prisma
 
             if (full)
             {
+                // tela cheia cobre tudo: janela opaca (a GPU desenha direto) em vez de transparente,
+                // que o WPF redesenharia inteira, 1920x1080, a cada quadro da animacao
+                AllowsTransparency = false;
+                Background = Brushes.Black;
                 panel.RenderTransform = zoom;
-                Content = panel;
+                var stack = new Grid();
+                RenderOptions.SetBitmapScalingMode(sharp, BitmapScalingMode.Linear);
+                stack.Children.Add(sharp);
+                stack.Children.Add(panel);
+                Content = stack;
+                fade = panel;
             }
             else
             {
@@ -658,6 +688,7 @@ namespace Prisma
                 shadowHost.Children.Add(panel);
                 shadowHost.RenderTransform = zoom;
                 Content = shadowHost;
+                fade = this;
             }
             stagger.AddRange(new FrameworkElement[] { head, date, stats, widgetRow, input, barHost });
 
@@ -995,24 +1026,36 @@ namespace Prisma
             Spot(out left, out top);
             Left = left; Top = top;
             double s = App.Scale;
-            backdrop.Source = Glass.Snapshot((int)((left + m) * s), (int)((top + m) * s), (int)(pw * s), (int)(ph * s));
-            Opacity = 0;
+            BitmapSource raw;
+            backdrop.Source = Glass.Snapshot((int)((left + m) * s), (int)((top + m) * s), (int)(pw * s), (int)(ph * s), out raw);
+            if (full) sharp.Source = raw;
+            fade.Opacity = 0;
             foreach (var e in stagger) { e.Opacity = 0; e.RenderTransform = new TranslateTransform(0, 12); }
             zoom.CenterX = Width / 2; zoom.CenterY = Height / 2;
             zoom.ScaleX = zoom.ScaleY = full ? 1.012 : 0.975;
+            // janela opaca: fica invisivel (cloak do DWM) ate o primeiro quadro pronto, para nao piscar preto/conteudo antigo
+            IntPtr hw = new WindowInteropHelper(this).EnsureHandle();
+            if (full) Cloak(hw, true);
             Show();
             Activate();
             box.Focus();
-            BeginAnimation(OpacityProperty, Ui.Anim(1, 220, Ui.EaseOut));
+            if (full)
+            {
+                int frames = 0;
+                EventHandler once = null;
+                once = delegate { if (++frames < 2) return; CompositionTarget.Rendering -= once; Cloak(hw, false); };
+                CompositionTarget.Rendering += once;
+            }
+            fade.BeginAnimation(OpacityProperty, Ui.Anim(1, 220, Ui.EaseOut));
             zoom.BeginAnimation(ScaleTransform.ScaleXProperty, Ui.Anim(1, 420, Ui.EaseOut));
             zoom.BeginAnimation(ScaleTransform.ScaleYProperty, Ui.Anim(1, 420, Ui.EaseOut));
             int i = 0;
             foreach (var e in stagger)
             {
-                var a = Ui.Anim(1, 460, Ui.EaseOut);
-                a.BeginTime = TimeSpan.FromMilliseconds(80 + i * 70);
+                var a = Ui.Anim(1, 340, Ui.EaseOut);
+                a.BeginTime = TimeSpan.FromMilliseconds(30 + i * 40);
                 e.BeginAnimation(OpacityProperty, a);
-                var mv = Ui.Anim(0, 560, Ui.EaseOut);
+                var mv = Ui.Anim(0, 420, Ui.EaseOut);
                 mv.BeginTime = a.BeginTime;
                 ((TranslateTransform)e.RenderTransform).BeginAnimation(TranslateTransform.YProperty, mv);
                 i++;
@@ -1028,8 +1071,14 @@ namespace Prisma
             ticker.Stop();
             GlassPopup.CloseAll();
             var a = Ui.Anim(0, 160, Ui.EaseOut);
-            a.Completed += delegate { Hide(); BeginAnimation(OpacityProperty, null); Opacity = 1; backdrop.Source = null; editLayer.Visibility = Visibility.Collapsed; };
-            BeginAnimation(OpacityProperty, a);
+            a.Completed += delegate { Hide(); fade.BeginAnimation(OpacityProperty, null); fade.Opacity = 1; backdrop.Source = null; sharp.Source = null; editLayer.Visibility = Visibility.Collapsed; };
+            fade.BeginAnimation(OpacityProperty, a);
+        }
+
+        static void Cloak(IntPtr h, bool on)
+        {
+            int v = on ? 1 : 0;
+            try { Native.DwmSetWindowAttribute(h, 13, ref v, 4); } catch { }
         }
     }
 }
