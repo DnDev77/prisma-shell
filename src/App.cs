@@ -79,6 +79,7 @@ namespace Prisma
             }
             TakeOver = !Has("--preview");
             Config.Load();
+            Theme.SetAccent(Theme.ParseHex(Config.S.AccentColor, Theme.DefaultAccent));
             Theme.Init();
             app.DispatcherUnhandledException += delegate(object s, DispatcherUnhandledExceptionEventArgs e)
             {
@@ -120,6 +121,7 @@ namespace Prisma
             var hubMutex = new Mutex(true, "PrismaShell.Hub", out fresh);
             if (!fresh && !Has("--install")) return 0;
             Config.Load();
+            Theme.SetAccent(Theme.ParseHex(Config.S.AccentColor, Theme.DefaultAccent));
             Theme.Init();
             string[] ids = null;
             if (Has("--install")) ids = (Args.SkipWhile(a => a != "--install").Skip(1).FirstOrDefault() ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
@@ -147,6 +149,13 @@ namespace Prisma
             dock.Show();
             island.ApplyConfig();
             Wallpapers.Restore();
+            if (TakeOver) Wallpapers.EnsureAccent();
+            if (Has("--customize"))
+            {
+                var reopen = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+                reopen.Tick += delegate { reopen.Stop(); CustomizeWindow.Open("Ajustes"); };
+                reopen.Start();
+            }
             Notify.Start();
             HomeWindow.Watch();
             if (TakeOver && Config.S.AgentHooks && !Agents.Integrated()) Agents.Integrate(true);
@@ -259,10 +268,12 @@ namespace Prisma
             catch (Exception ex) { Log.Write("hub: " + ex.Message); }
         }
 
-        public static void Restart()
+        public static void Restart() { Restart(""); }
+
+        public static void Restart(string extra)
         {
             string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
-            string args = (TakeOver ? "" : "--preview ") + "--restart";
+            string args = (TakeOver ? "" : "--preview ") + "--restart" + (string.IsNullOrEmpty(extra) ? "" : " " + extra);
             try { Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false }); } catch { }
             Quit();
         }

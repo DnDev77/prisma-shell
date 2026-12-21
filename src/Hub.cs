@@ -66,8 +66,12 @@ namespace Prisma
             linux.Items.Add(new Pkg { Name = "WSL + Ubuntu", Special = "wsl" });
             linux.Add("Docker Desktop", "Docker.DockerDesktop");
             l.Add(linux);
-            var ai = new Pack { Key = "ai", Title = "IA para devs", Desc = "Claude Code no terminal e modelos locais com Ollama", Glyph = "\uE945" };
+            var ai = new Pack { Key = "ai", Title = "IA para devs", Desc = "Claude Code, Codex, Gemini, Copilot e Qwen no terminal, modelos locais com Ollama", Glyph = "\uE945" };
             ai.Items.Add(new Pkg { Name = "Claude Code (CLI)", Special = "claude" });
+            ai.Items.Add(new Pkg { Name = "Codex CLI", Special = "npm:@openai/codex" });
+            ai.Items.Add(new Pkg { Name = "Gemini CLI", Special = "npm:@google/gemini-cli" });
+            ai.Items.Add(new Pkg { Name = "Copilot CLI", Special = "npm:@github/copilot" });
+            ai.Items.Add(new Pkg { Name = "Qwen Code", Special = "npm:@qwen-code/qwen-code" });
             ai.Add("Ollama", "Ollama.Ollama");
             l.Add(ai);
             l.Add(new Pack { Key = "mobile", Title = "Mobile", Desc = "Android Studio", Glyph = "\uE8EA" }.Add("Android Studio", "Google.AndroidStudio"));
@@ -148,7 +152,7 @@ namespace Prisma
             panel.Children.Add(new Border { Background = new LinearGradientBrush(Theme.C(0x15141A), Theme.C(0x08070B), 90) });
             panel.Children.Add(new Border { Background = Glass.Sheen() });
             panel.Children.Add(new Border { Background = Glass.NoiseBrush() });
-            var wm = Ui.Display("SETUP", 230, Theme.B(0x7C4DFF, 30), FontWeights.Bold);
+            var wm = Ui.Display("SETUP", 230, Theme.B(Theme.AccentRgb, 30), FontWeights.Bold);
             wm.TextTrimming = TextTrimming.None;
             wm.HorizontalAlignment = HorizontalAlignment.Right;
             wm.VerticalAlignment = VerticalAlignment.Bottom;
@@ -179,7 +183,7 @@ namespace Prisma
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition());
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var ic = new Border { Width = 38, Height = 38, CornerRadius = new CornerRadius(11), Background = on ? Theme.B(0x7C4DFF, 70) : Theme.B(0xFFFFFF, 13), Child = Ui.Glyph(p.Glyph, 17, on ? Theme.TextBrush : Theme.SubBrush), VerticalAlignment = VerticalAlignment.Top };
+            var ic = new Border { Width = 38, Height = 38, CornerRadius = new CornerRadius(11), Background = on ? Theme.B(Theme.AccentRgb, 70) : Theme.B(0xFFFFFF, 13), Child = Ui.Glyph(p.Glyph, 17, on ? Theme.TextBrush : Theme.SubBrush), VerticalAlignment = VerticalAlignment.Top };
             g.Children.Add(ic);
             var col = new StackPanel { Margin = new Thickness(12, 0, 8, 0) };
             col.Children.Add(Ui.Text(p.Title, 15, Theme.TextBrush, FontWeights.SemiBold));
@@ -196,7 +200,7 @@ namespace Prisma
             if (on) check.Child = Ui.Glyph("\uE73E", 11, Theme.TextBrush);
             Grid.SetColumn(check, 2);
             g.Children.Add(check);
-            Brush rest = on ? Theme.B(0x7C4DFF, 26) : Theme.B(0xFFFFFF, 8), hover = on ? Theme.B(0x7C4DFF, 34) : Theme.B(0xFFFFFF, 14);
+            Brush rest = on ? Theme.B(Theme.AccentRgb, 26) : Theme.B(0xFFFFFF, 8), hover = on ? Theme.B(Theme.AccentRgb, 34) : Theme.B(0xFFFFFF, 14);
             var card = new Border
             {
                 Width = 420, MinHeight = 112, CornerRadius = new CornerRadius(18), Margin = new Thickness(0, 0, 14, 14), Cursor = Cursors.Hand,
@@ -361,11 +365,12 @@ namespace Prisma
                 Set(key, "\uE895", Theme.AccentLightBrush, "instalando…");
                 int code;
                 if (p.Special == "wsl") code = Run("wsl.exe", "--install -d Ubuntu", 30);
-                else if (p.Special == "claude")
+                else if (p.Special == "claude" || (p.Special ?? "").StartsWith("npm:"))
                 {
+                    string pkg = p.Special == "claude" ? "@anthropic-ai/claude-code" : p.Special.Substring(4);
                     string npm = @"C:\Program Files\nodejs\npm.cmd";
                     if (!File.Exists(npm)) { Run(wg, "install -e --id OpenJS.NodeJS.LTS --silent --accept-package-agreements --accept-source-agreements", 20); }
-                    code = File.Exists(npm) ? Run("cmd.exe", "/c \"\"" + npm + "\" install -g @anthropic-ai/claude-code\"", 15) : -997;
+                    code = File.Exists(npm) ? Run("cmd.exe", "/c \"\"" + npm + "\" install -g " + pkg + "\"", 15) : -997;
                 }
                 else
                 {

@@ -114,7 +114,7 @@ namespace Prisma
             var head = new Grid { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(56, 30, 56, 0) };
             title = Ui.Display("", 24, Theme.TextBrush, FontWeights.SemiBold);
             filterText = Ui.Text("", 13, Theme.TextBrush, FontWeights.SemiBold);
-            filterPill = new Border { CornerRadius = new CornerRadius(12), Background = Theme.B(0x7C4DFF, 90), Padding = new Thickness(10, 4, 10, 5), Margin = new Thickness(14, 0, 0, 0), Child = filterText, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            filterPill = new Border { CornerRadius = new CornerRadius(12), Background = Theme.B(Theme.AccentRgb, 90), Padding = new Thickness(10, 4, 10, 5), Margin = new Thickness(14, 0, 0, 0), Child = filterText, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
             var left = Ui.Row(Ui.VCenter(title), filterPill);
             head.Children.Add(left);
             hint = Ui.Text("←→ escolher   ·   Enter abrir   ·   Ctrl+W fechar janela   ·   digite para filtrar   ·   Esc", 12, Theme.B(0xD9D4E6, 170), FontWeights.Medium);
@@ -322,7 +322,7 @@ namespace Prisma
             for (int i = 0; i < cards.Count; i++)
             {
                 bool on = i == sel;
-                cards[i].Visual.Background = on ? Theme.B(0x7C4DFF, 46) : Theme.B(0xFFFFFF, 12);
+                cards[i].Visual.Background = on ? Theme.B(Theme.AccentRgb, 46) : Theme.B(0xFFFFFF, 12);
                 cards[i].Visual.BorderBrush = on ? AccRim : GlassRim;
             }
         }

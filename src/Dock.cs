@@ -846,14 +846,26 @@ namespace Prisma
             trash.Icon.Source = Assets.Trash(full);
         }
 
+        int fullscreenTicks;
+
         void CheckFullscreen()
         {
             bool fs = WindowTracker.FullscreenForeground();
             GameHud.Update(fs);
-            if (fs == hiddenForFullscreen) return;
-            hiddenForFullscreen = fs;
-            if (fs) Hide(); else { Show(); Layout(); }
-            Island.Instance.SetFullscreen(fs);
+            // so esconde depois de 2 s seguidos em tela cheia: telas passageiras (recorte, Alt+Tab) nao fazem o Dock piscar
+            fullscreenTicks = fs ? fullscreenTicks + 1 : 0;
+            bool hide = fullscreenTicks >= 2;
+            if (hide != hiddenForFullscreen)
+            {
+                hiddenForFullscreen = hide;
+                if (hide) Hide(); else { Show(); Layout(); }
+                if (Island.Instance != null) Island.Instance.SetFullscreen(hide);
+                return;
+            }
+            // seguranca: o Dock nunca fica sumido sem motivo
+            if (!hiddenForFullscreen && !IsVisible) { Log.Write("dock: estava escondido sem motivo, mostrando de novo"); Show(); Layout(); }
+            if (!hiddenForFullscreen && hwnd != IntPtr.Zero && tickCount % 3 == 0)
+                Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // continua por cima (NOSIZE|NOMOVE|NOACTIVATE)
         }
 
         void AutoHideTick()

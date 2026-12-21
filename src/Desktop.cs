@@ -40,6 +40,7 @@ namespace Prisma
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 var c = new[]
                 {
+                    Theme.AccentRgb != Theme.DefaultAccent ? AccentDir : Path.Combine(Brand.Root, "Wallpapers"),
                     Path.Combine(Brand.Root, "Wallpapers"),
                     Path.GetFullPath(Path.Combine(baseDir, "..", "Wallpapers")),
                     Path.GetFullPath(Path.Combine(baseDir, "..", "assets")),
@@ -110,6 +111,49 @@ namespace Prisma
         {
             var d = new OpenFileDialog { Title = "Escolher vídeo", Filter = "Vídeos|*.mp4;*.m4v;*.mov;*.wmv;*.avi|Todos|*.*" };
             if (d.ShowDialog() == true) Apply("video", d.FileName);
+        }
+
+        static string AccentDir
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Brand.Data, "Wallpapers", Theme.AccentRgb.ToString("X6")); }
+        }
+
+        // Papéis embutidos na cor de destaque atual: gerados uma vez em segundo plano, sem misturar paletas.
+        public static void EnsureAccent()
+        {
+            if (Theme.AccentRgb == Theme.DefaultAccent) { Retarget(); return; }
+            string dir = AccentDir;
+            if (Directory.Exists(dir) && Directory.GetFiles(dir, "prisma-*.jpg").Length >= Names.Length) { Retarget(); return; }
+            var t = new System.Threading.Thread(delegate()
+            {
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    Assets.WriteWallpaper(Path.Combine(dir, "prisma-dark.jpg"), 3840, 2160, false);
+                    Assets.WriteVariant(Path.Combine(dir, "prisma-prism.jpg"), 3840, 2160, "prism");
+                    Assets.WriteVariant(Path.Combine(dir, "prisma-graphite.jpg"), 3840, 2160, "graphite");
+                    Assets.WriteVariant(Path.Combine(dir, "prisma-aurora.jpg"), 3840, 2160, "aurora");
+                }
+                catch (Exception ex) { Log.Write("papel na cor: " + ex.Message); }
+                App.UI(Retarget);
+            });
+            t.SetApartmentState(System.Threading.ApartmentState.STA);
+            t.IsBackground = true;
+            t.Priority = System.Threading.ThreadPriority.BelowNormal;
+            t.Start();
+        }
+
+        // Se o papel atual é um dos embutidos, troca pela versão na cor atual.
+        static void Retarget()
+        {
+            string cur = Config.S.Wallpaper;
+            string k = Config.S.WallpaperKind ?? "";
+            if (string.IsNullOrEmpty(cur) || (k != "image" && k != "live")) return;
+            string name = Path.GetFileName(cur);
+            if (!Names.Any(n => name.StartsWith(n[0] + ".", StringComparison.OrdinalIgnoreCase))) return;
+            string f = Path.Combine(Dir, name);
+            if (!File.Exists(f) || string.Equals(f, cur, StringComparison.OrdinalIgnoreCase)) return;
+            Apply(k, f);
         }
 
         public static void Restore()
@@ -221,8 +265,8 @@ namespace Prisma
                 double r = W * (0.18 + rnd.NextDouble() * 0.14);
                 var blob = new Ellipse { Width = r * 2, Height = r * 2, IsHitTestVisible = false };
                 var g = new RadialGradientBrush();
-                g.GradientStops.Add(new GradientStop(Theme.C(i == 1 ? 0xB69CFFu : 0x7C4DFFu, (byte)(i == 1 ? 26 : 40)), 0));
-                g.GradientStops.Add(new GradientStop(Theme.C(0x7C4DFF, 0), 1));
+                g.GradientStops.Add(new GradientStop(Theme.C(i == 1 ? Theme.AccentSoftRgb : Theme.AccentRgb, (byte)(i == 1 ? 26 : 40)), 0));
+                g.GradientStops.Add(new GradientStop(Theme.C(Theme.AccentRgb, 0), 1));
                 blob.Fill = g;
                 var tt = new TranslateTransform();
                 blob.RenderTransform = tt;
@@ -357,19 +401,24 @@ namespace Prisma
         static DispatcherTimer watcher;
         static bool suppressed;          // usuario fechou: so volta depois que algum app abrir e fechar
         static bool sawWindows = true;
-        const double PW = 1080, PH = 600, M = 40, R = 30;
+        const double CW = 1080, CH = 600, CM = 40, CR = 30;   // modo cartao
         static readonly CultureInfo Br = new CultureInfo("pt-BR");
 
+        readonly bool full;
+        readonly double pw, ph, m, r, k;
         readonly Image backdrop = new Image { Stretch = Stretch.Fill };
         readonly TextBox box = new TextBox();
         readonly TextBlock hello, ask, hint, action, dayBig, timeT, monthT, mediaT, watermark, barLabel;
         readonly StackPanel stats = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         readonly StackPanel bar = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
         readonly StackPanel mediaRow;
+        readonly WrapPanel widgetRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Bottom };
+        readonly List<DockWidget> live = new List<DockWidget>();
+        readonly Grid editLayer = new Grid { Visibility = Visibility.Collapsed };
+        readonly StackPanel editBody = new StackPanel();
         readonly List<FrameworkElement> stagger = new List<FrameworkElement>();
         readonly ScaleTransform zoom = new ScaleTransform(1, 1);
-        readonly DispatcherTimer clock;
-        BitmapSource snap;
+        readonly DispatcherTimer clock, ticker;
         Action primary;
 
         public static void Watch()
@@ -386,7 +435,7 @@ namespace Prisma
         {
             bool empty = Desktop.Empty();
             bool blocked = !Config.S.Greeting || WindowTracker.FullscreenForeground() || SearchWindow.IsOpen || Modes.Quiet;
-            if (!empty) { sawWindows = true; suppressed = false; if (inst != null && inst.IsVisible && !inst.IsActive) inst.Dismiss(); return; }
+            if (!empty) { sawWindows = true; suppressed = false; if (inst != null && inst.IsVisible && !inst.IsActive && !inst.Editing) inst.Dismiss(); return; }
             if (blocked || suppressed || !sawWindows) return;
             sawWindows = false;
             ShowHome(false);
@@ -394,103 +443,138 @@ namespace Prisma
 
         public static void ShowHome(bool force)
         {
-            if (inst == null) inst = new HomeWindow();
+            if (inst != null && !inst.IsVisible && (inst.full != Config.S.HomeFull || inst.Stale())) { var old = inst; inst = null; old.Close(); }
+            if (inst == null) inst = new HomeWindow(Config.S.HomeFull, 0, 0);
             if (inst.IsVisible) { inst.Activate(); return; }
             inst.Present();
         }
 
-        public static FrameworkElement SnapContent()
+        // Renderização para as capturas: tela cheia num tamanho fixo, fundo do papel de parede do Prisma.
+        public static FrameworkElement SnapContent(bool full, double w, double h)
         {
-            var w = new HomeWindow();
-            w.Fill();
-            double left, top;
-            Spot(out left, out top);
-            double s = App.Scale;
-            w.backdrop.Source = Glass.Snapshot((int)((left + M) * s), (int)((top + M) * s), (int)(PW * s), (int)(PH * s));
-            foreach (var e in w.stagger) e.Opacity = 1;
-            var c = (FrameworkElement)w.Content;
-            w.Content = null;
+            var win = new HomeWindow(full, w, h);
+            win.Fill();
+            string wall = Path.Combine(Wallpapers.Dir, "prisma-dark.jpg");
+            if (!File.Exists(wall)) wall = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "prisma-dark.jpg");
+            win.backdrop.Source = Glass.FromFile(wall, (int)win.pw, (int)win.ph);
+            foreach (var e in win.stagger) e.Opacity = 1;
+            var c = (FrameworkElement)win.Content;
+            win.Content = null;
             return c;
         }
 
-        static void Spot(out double left, out double top)
+        bool Editing { get { return editLayer.Visibility == Visibility.Visible; } }
+
+        static void PrimarySize(out RECT mon, out double s)
         {
             RECT work;
-            Native.PrimaryMonitor(out work);
+            mon = Native.PrimaryMonitor(out work);
+            s = App.Scale;
+        }
+
+        bool Stale()
+        {
+            if (!full) return false;
+            RECT mon; double s;
+            PrimarySize(out mon, out s);
+            return Math.Abs(mon.Width / s - pw) > 1 || Math.Abs(mon.Height / s - ph) > 1;
+        }
+
+        void Spot(out double left, out double top)
+        {
+            RECT work;
+            RECT mon = Native.PrimaryMonitor(out work);
             double s = App.Scale;
-            left = (work.Left + work.Width / 2.0) / s - PW / 2 - M;
-            top = (work.Top + work.Height / 2.0) / s - PH / 2 - M - 24;
+            if (full) { left = mon.Left / s; top = mon.Top / s; return; }
+            left = (work.Left + work.Width / 2.0) / s - pw / 2 - m;
+            top = (work.Top + work.Height / 2.0) / s - ph / 2 - m - 24;
         }
 
         static string Track(string s) { return string.Join("\u200A", s.ToCharArray().Select(c => c.ToString()).ToArray()); }
 
         static TextBlock Label(string s, Brush fg)
         {
-            var t = Ui.Text(Track(s.ToUpper(Br)), 10.5, fg, FontWeights.Bold);
-            return t;
+            return Ui.Text(Track(s.ToUpper(Br)), 10.5, fg, FontWeights.Bold);
         }
 
-        HomeWindow()
+        HomeWindow(bool full, double w, double h)
         {
+            this.full = full;
+            if (full)
+            {
+                if (w <= 0) { RECT mon; double s; PrimarySize(out mon, out s); w = mon.Width / s; h = mon.Height / s; }
+                pw = w; ph = h; m = 0; r = 0;
+                k = Math.Max(0.85, Math.Min(1.35, Math.Min(pw / 1600, ph / 900)));
+            }
+            else { pw = CW; ph = CH; m = CM; r = CR; k = 1; }
+
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
             ShowInTaskbar = false; ResizeMode = ResizeMode.NoResize; Title = "Hoje";
-            Width = PW + M * 2; Height = PH + M * 2;
+            Width = pw + m * 2; Height = ph + m * 2;
             FontFamily = Theme.Font;
             UseLayoutRounding = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
 
-            // painel de vidro
-            var panel = new Grid { Width = PW, Height = PH, Margin = new Thickness(M) };
-            panel.Clip = new RectangleGeometry(new Rect(0, 0, PW, PH), R, R);
+            var panel = new Grid { Width = pw, Height = ph, Margin = new Thickness(m) };
+            if (r > 0) panel.Clip = new RectangleGeometry(new Rect(0, 0, pw, ph), r, r);
             RenderOptions.SetBitmapScalingMode(backdrop, BitmapScalingMode.Linear);
             panel.Children.Add(backdrop);
-            panel.Children.Add(new Border { Background = Theme.B(0x0B0A10, 192) });
+            panel.Children.Add(new Border { Background = Theme.B(0x0B0A10, (byte)(full ? 200 : 192)) });
             panel.Children.Add(new Border { Background = Glass.Sheen() });
             panel.Children.Add(new Border { Background = Glass.NoiseBrush() });
 
             // dia da semana gigante e apagado, cortado pela borda
-            watermark = Ui.Display("", 250, Theme.B(0x7C4DFF, 38), FontWeights.Bold);
+            double wmSize = full ? ph * 0.36 : 250;
+            watermark = Ui.Display("", wmSize, Theme.B(Theme.AccentRgb, (byte)(full ? 24 : 38)), FontWeights.Bold);
             watermark.TextTrimming = TextTrimming.None;
             watermark.HorizontalAlignment = HorizontalAlignment.Right;
             watermark.VerticalAlignment = VerticalAlignment.Bottom;
-            watermark.Margin = new Thickness(0, 0, -30, -58);
+            watermark.Margin = full ? new Thickness(0, 0, -wmSize * 0.12, -wmSize * 0.24) : new Thickness(0, 0, -30, -58);
             watermark.IsHitTestVisible = false;
             panel.Children.Add(watermark);
-            panel.Children.Add(Glass.Liquid(R));
+            if (!full) panel.Children.Add(Glass.Liquid(r));
 
-            var lay = new Grid { Margin = new Thickness(58, 48, 52, 40) };
+            // margens: em tela cheia, espaco para a Ilha em cima e para o Dock embaixo
+            double side = full ? Math.Max(56, pw * 0.065) : 0;
+            var lay = full
+                ? new Grid { Margin = new Thickness(side, Math.Max(70, ph * 0.09), side, Config.S.IconSize + 74), MaxWidth = 1760 }
+                : new Grid { Margin = new Thickness(58, 48, 52, 40) };
             lay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             lay.RowDefinitions.Add(new RowDefinition());
             lay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            lay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // cabecalho: saudacao + pergunta no acento
+            // cabecalho: saudacao + pergunta no acento; a direita, editar e esc
+            double headSize = full ? 40 * k : 34;
             var head = new StackPanel();
-            hello = Ui.Display("", 34, Theme.TextBrush, FontWeights.SemiBold);
-            ask = Ui.Display("", 34, Theme.AccentLightBrush, FontWeights.SemiBold);
+            hello = Ui.Display("", headSize, Theme.TextBrush, FontWeights.SemiBold);
+            ask = Ui.Display("", headSize, Theme.AccentLightBrush, FontWeights.SemiBold);
             ask.Margin = new Thickness(0, -2, 0, 0);
             head.Children.Add(hello);
             head.Children.Add(ask);
             lay.Children.Add(head);
-            var esc = new Border { CornerRadius = new CornerRadius(8), Background = Theme.B(0xFFFFFF, 16), Padding = new Thickness(9, 3, 9, 4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 0, 0), Cursor = Cursors.Hand };
-            esc.Child = Ui.Text("esc", 11, Theme.SubBrush, FontWeights.SemiBold);
-            esc.MouseLeftButtonUp += delegate { suppressed = true; Dismiss(); };
-            lay.Children.Add(esc);
+            var tools = Ui.Row(Chip("\uE70F", "Personalizar", delegate { ToggleEdit(); }), Ui.M(Chip(null, "esc", delegate { suppressed = true; Dismiss(); }), 6, 0, 0, 0));
+            tools.HorizontalAlignment = HorizontalAlignment.Right;
+            tools.VerticalAlignment = VerticalAlignment.Top;
+            tools.Margin = new Thickness(0, 4, 0, 0);
+            lay.Children.Add(tools);
 
             // meio: data gigante (esquerda) + numeros do dia (direita)
             var mid = new Grid();
             Grid.SetRow(mid, 1);
             mid.ColumnDefinitions.Add(new ColumnDefinition());
-            mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
+            mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(full ? 340 * k : 320) });
             var date = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
             var tag = Label("Hoje", Theme.SubBrush);
             tag.Margin = new Thickness(2, 0, 0, 0);
             date.Children.Add(tag);
-            dayBig = Ui.Display("", 172, Theme.TextBrush, FontWeights.ExtraLight);
+            double daySize = full ? Math.Min(ph * 0.25, 260) : 172;
+            dayBig = Ui.Display("", daySize, Theme.TextBrush, FontWeights.ExtraLight);
             dayBig.TextTrimming = TextTrimming.None;
-            dayBig.Margin = new Thickness(-8, -22, 0, -26);
+            dayBig.Margin = new Thickness(-daySize * 0.047, -daySize * 0.128, 0, -daySize * 0.15);
             date.Children.Add(dayBig);
-            timeT = Ui.Display("", 26, Theme.TextBrush, FontWeights.Light);
-            monthT = Ui.Text("", 15, Theme.SubBrush, FontWeights.Medium);
+            timeT = Ui.Display("", full ? 30 * k : 26, Theme.TextBrush, FontWeights.Light);
+            monthT = Ui.Text("", full ? 17 * k : 15, Theme.SubBrush, FontWeights.Medium);
             var when = Ui.Row(Ui.VCenter(timeT), Ui.VCenter(new Border { Width = 1, Height = 18, Background = Theme.B(0xFFFFFF, 46), Margin = new Thickness(14, 2, 14, 0) }), Ui.VCenter(monthT));
             when.Margin = new Thickness(0, 4, 0, 0);
             date.Children.Add(when);
@@ -504,9 +588,15 @@ namespace Prisma
             mid.Children.Add(stats);
             lay.Children.Add(mid);
 
+            // widgets escolhidos para a Home (so em tela cheia)
+            Grid.SetRow(widgetRow, 2);
+            widgetRow.Margin = new Thickness(0, 0, 0, full ? 26 * k : 0);
+            widgetRow.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
+            lay.Children.Add(widgetRow);
+
             // base: caixa de pergunta + barra de atalhos
             var bottom = new Grid();
-            Grid.SetRow(bottom, 2);
+            Grid.SetRow(bottom, 3);
             bottom.ColumnDefinitions.Add(new ColumnDefinition());
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var input = new Grid { Height = 58, Margin = new Thickness(0, 0, 18, 0) };
@@ -552,24 +642,163 @@ namespace Prisma
             lay.Children.Add(bottom);
             panel.Children.Add(lay);
 
-            var shadowHost = new Grid();
-            shadowHost.Children.Add(new Border { Margin = new Thickness(M + 8, M + 14, M + 8, M - 6), CornerRadius = new CornerRadius(R), Background = Theme.B(0x000000, 210), Effect = Ui.Shadow(44, 16, 0.6) });
-            shadowHost.Children.Add(panel);
-            shadowHost.RenderTransform = zoom;
-            Content = shadowHost;
-            stagger.AddRange(new FrameworkElement[] { head, date, stats, input, barHost });
+            // painel de edicao: widgets da Home e opcoes de layout
+            BuildEditor(side);
+            panel.Children.Add(editLayer);
+
+            if (full)
+            {
+                panel.RenderTransform = zoom;
+                Content = panel;
+            }
+            else
+            {
+                var shadowHost = new Grid();
+                shadowHost.Children.Add(new Border { Margin = new Thickness(m + 8, m + 14, m + 8, m - 6), CornerRadius = new CornerRadius(r), Background = Theme.B(0x000000, 210), Effect = Ui.Shadow(44, 16, 0.6) });
+                shadowHost.Children.Add(panel);
+                shadowHost.RenderTransform = zoom;
+                Content = shadowHost;
+            }
+            stagger.AddRange(new FrameworkElement[] { head, date, stats, widgetRow, input, barHost });
 
             clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
             clock.Tick += delegate { FillDate(); };
+            ticker = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            ticker.Tick += delegate { TickWidgets(); };
             box.TextChanged += delegate { OnText(); };
             PreviewKeyDown += OnKey;
-            Deactivated += delegate { if (IsVisible && box.Text.Length == 0) Dismiss(); };
+            Deactivated += delegate { if (IsVisible && box.Text.Length == 0 && !Editing && !GlassPopup.IsOpen) Dismiss(); };
             SourceInitialized += delegate
             {
-                var h = new WindowInteropHelper(this).Handle;
-                Native.AddExStyle(h, Native.WS_EX_TOOLWINDOW);
-                WindowTracker.Own.Add(h);
+                var hw = new WindowInteropHelper(this).Handle;
+                Native.AddExStyle(hw, Native.WS_EX_TOOLWINDOW);
+                WindowTracker.Own.Add(hw);
             };
+        }
+
+        static Border Chip(string glyph, string text, Action click)
+        {
+            var t = Ui.Text(text, 11.5, Theme.SubBrush, FontWeights.SemiBold);
+            UIElement content = glyph == null ? (UIElement)t : Ui.Row(Ui.VCenter(Ui.Glyph(glyph, 11, Theme.SubBrush)), Ui.M(Ui.VCenter(t), 6, 0, 0, 0));
+            var b = Ui.Button(Ui.M((FrameworkElement)content, 10, 4, 10, 5), 8, Theme.B(0xFFFFFF, 16), Theme.B(0xFFFFFF, 34), click);
+            return b;
+        }
+
+        // ------------------------------------------------------------ editar a Home
+        void BuildEditor(double side)
+        {
+            editLayer.Children.Add(new Border { Background = Theme.B(0x000000, 90) });
+            editLayer.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { if (e.OriginalSource == editLayer.Children[0]) ToggleEdit(); };
+            var card = new Border
+            {
+                Width = 560, CornerRadius = new CornerRadius(20), Background = Theme.B(0x16141E, 246), BorderBrush = Glass.Rim(), BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, full ? Math.Max(70, ph * 0.09) + 40 : 84, full ? side : 52, 0),
+                Padding = new Thickness(22, 20, 22, 18), Effect = Ui.Shadow(40, 14, 0.55), Child = editBody
+            };
+            editLayer.Children.Add(card);
+        }
+
+        void ToggleEdit()
+        {
+            bool open = !Editing;
+            editLayer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            if (open) RenderEditor(); else box.Focus();
+        }
+
+        void RenderEditor()
+        {
+            editBody.Children.Clear();
+            var head = Ui.Display("Personalizar a Home", 20, Theme.TextBrush, FontWeights.SemiBold);
+            editBody.Children.Add(head);
+            editBody.Children.Add(Ui.M(Ui.Text("Escolha o que aparece aqui. Vale na hora.", 12.5, Theme.SubBrush, FontWeights.Normal), 0, 2, 0, 14));
+
+            editBody.Children.Add(Ui.M(Label("Widgets", Theme.WeakBrush), 0, 0, 0, 8));
+            var wrap = new WrapPanel();
+            foreach (var id in DockWidget.All)
+            {
+                string wid = id;
+                bool on = Config.S.HomeWidgets.Contains(id);
+                var t = Ui.Text(DockWidget.Title(id), 12, on ? Theme.TextBrush : Theme.SubBrush, FontWeights.SemiBold);
+                var chip = Ui.Button(Ui.M(Ui.Row(Ui.VCenter(Ui.Glyph(DockWidget.Glyph(id), 12, on ? Theme.TextBrush : Theme.AccentLightBrush)), Ui.M(Ui.VCenter(t), 7, 0, 0, 0)), 10, 5, 11, 6), 10,
+                    on ? Theme.AccentBrush : Theme.B(0xFFFFFF, 14), on ? Theme.AccentLightBrush : Theme.B(0xFFFFFF, 32), delegate
+                    {
+                        if (!Config.S.HomeWidgets.Remove(wid)) Config.S.HomeWidgets.Add(wid);
+                        Config.Save();
+                        BuildWidgets();
+                        RenderEditor();
+                    });
+                chip.Margin = new Thickness(0, 0, 6, 6);
+                wrap.Children.Add(chip);
+            }
+            editBody.Children.Add(wrap);
+            if (!full) editBody.Children.Add(Ui.M(Ui.Text("Os widgets aparecem com a Home em tela cheia.", 11.5, Theme.WeakBrush, FontWeights.Medium), 0, 2, 0, 0));
+
+            editBody.Children.Add(Ui.M(Label("Layout", Theme.WeakBrush), 0, 16, 0, 4));
+            editBody.Children.Add(EditRow("Tela inteira", "Ocupa o monitor todo, com widgets", Ui.Toggle(Config.S.HomeFull, v =>
+            {
+                Config.S.HomeFull = v; Config.Save();
+                var me = this;
+                inst = null;
+                me.Hide(); me.Close();
+                ShowHome(true);
+                if (inst != null) inst.ToggleEdit();
+            })));
+            editBody.Children.Add(EditRow("Números do dia", "Tokens de IA, agentes e sequência", Ui.Toggle(Config.S.HomeStats, v => { Config.S.HomeStats = v; Config.Save(); FillStats(); })));
+            editBody.Children.Add(EditRow("Abrir sozinha", "Quando a área de trabalho fica vazia", Ui.Toggle(Config.S.Greeting, v => { Config.S.Greeting = v; Config.Save(); })));
+
+            var done = Ui.Button(Ui.M(Ui.Text("Pronto", 12.5, Theme.TextBrush, FontWeights.SemiBold), 16, 6, 16, 7), 12, Theme.AccentBrush, Theme.AccentLightBrush, delegate { ToggleEdit(); });
+            var more = Ui.Button(Ui.M(Ui.Text("Mais ajustes", 12.5, Theme.TextBrush, FontWeights.Medium), 14, 6, 14, 7), 12, Theme.B(0xFFFFFF, 20), Theme.B(0xFFFFFF, 40), delegate { Dismiss(); CustomizeWindow.Open("Ajustes"); });
+            var btns = Ui.Row(done, Ui.M(more, 8, 0, 0, 0));
+            btns.Margin = new Thickness(0, 16, 0, 0);
+            editBody.Children.Add(btns);
+        }
+
+        static FrameworkElement EditRow(string title, string sub, FrameworkElement ctl)
+        {
+            var g = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.Children.Add(Ui.Col(Ui.Text(title, 13.5, Theme.TextBrush, FontWeights.SemiBold), Ui.M(Ui.Text(sub, 11.5, Theme.SubBrush, FontWeights.Normal), 0, 1, 0, 0)));
+            ctl.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(ctl, 1);
+            g.Children.Add(ctl);
+            return g;
+        }
+
+        // ------------------------------------------------------------ widgets
+        void BuildWidgets()
+        {
+            widgetRow.Children.Clear();
+            live.Clear();
+            if (!full) return;
+            double h = Math.Round(86 * k);
+            foreach (var id in Config.S.HomeWidgets.Where(i => DockWidget.All.Contains(i)))
+            {
+                DockWidget w;
+                try { w = DockWidget.Create(id, h); } catch (Exception ex) { Log.Write("widget home " + id + ": " + ex.Message); continue; }
+                if (w == null) continue;
+                w.Margin = new Thickness(0, 0, 12, 12);
+                w.Visibility = w.Wanted ? Visibility.Visible : Visibility.Collapsed;
+                live.Add(w);
+                widgetRow.Children.Add(w);
+            }
+            if (live.Count == 0)
+            {
+                var add = Chip("\uE710", "Adicionar widgets", delegate { if (!Editing) ToggleEdit(); });
+                add.Margin = new Thickness(0, 0, 0, 12);
+                widgetRow.Children.Add(add);
+            }
+        }
+
+        void TickWidgets()
+        {
+            foreach (var w in live)
+            {
+                try { w.Tick(); } catch { }
+                var v = w.Wanted ? Visibility.Visible : Visibility.Collapsed;
+                if (w.Visibility != v) w.Visibility = v;
+            }
         }
 
         static string GreetName()
@@ -592,10 +821,12 @@ namespace Prisma
             ask.Text = lines[new Random().Next(lines.Length)];
             watermark.Text = now.ToString("dddd", Br).Split('-')[0];
             box.Text = "";
+            editLayer.Visibility = Visibility.Collapsed;
             OnText();
             FillDate();
             FillStats();
             FillBar();
+            BuildWidgets();
         }
 
         void FillDate()
@@ -618,6 +849,8 @@ namespace Prisma
         void FillStats()
         {
             stats.Children.Clear();
+            stats.Visibility = Config.S.HomeStats ? Visibility.Visible : Visibility.Collapsed;
+            if (!Config.S.HomeStats) return;
             var now = DateTime.Now;
             bool ai = Usage.HasClaude || Usage.HasCodex;
             if (ai)
@@ -652,9 +885,9 @@ namespace Prisma
         void Stat(string num, string unit, string label, Action click)
         {
             if (stats.Children.Count > 0) stats.Children.Add(new Border { Height = 1, Background = Theme.B(0xFFFFFF, 20), Margin = new Thickness(0, 12, 0, 12) });
-            var n = Ui.Display(num, 58, Theme.TextBrush, FontWeights.ExtraLight);
+            var n = Ui.Display(num, full ? 58 * k : 58, Theme.TextBrush, FontWeights.ExtraLight);
             n.TextTrimming = TextTrimming.None;
-            var u = Ui.Display(unit, 22, Theme.SubBrush, FontWeights.Light);
+            var u = Ui.Display(unit, full ? 22 * k : 22, Theme.SubBrush, FontWeights.Light);
             u.VerticalAlignment = VerticalAlignment.Bottom;
             u.Margin = new Thickness(4, 0, 0, 10);
             var top = Ui.Row(n, u);
@@ -678,8 +911,9 @@ namespace Prisma
             if (proj != null)
             {
                 var p = proj;
+                var tool = AiTools.Get(Assistants.SessionTool);
                 BarItem("\uE8B7", "Continuar " + p.Name, delegate { AppIndex.OpenProject(p); });
-                BarItem("\uE943", "Claude Code em " + p.Name, delegate { AppIndex.Terminal(p.Path, "claude"); });
+                BarItem("\uE943", tool.Name + " em " + p.Name, delegate { AppIndex.Terminal(p.Path, tool.Cmd); });
             }
             BarItem("\uE7F4", "Modo Dev", delegate { Modes.Dev(); });
             BarItem("\uE7FC", "Jogar", delegate { if (Games.List.Count > 0) GamesWindow.Open(); else Modes.Game(); });
@@ -704,13 +938,13 @@ namespace Prisma
         }
 
         // ------------------------------------------------------------ entrada
-        static bool InlineAsk { get { return Config.S.Assistant != "chatgpt" && AskSession.Available; } }
+        static bool InlineAsk { get { return AskSession.Available; } }
 
         void OnText()
         {
             string t = box.Text.Trim();
             hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            string ai = Config.S.Assistant == "chatgpt" ? "ChatGPT" : "Claude";
+            string ai = Assistants.Current.Name;
             primary = null;
             if (t.Length == 0) { action.Text = ""; return; }
             if (t.StartsWith(">")) { string cmd = t.Substring(1).Trim(); action.Text = "rodar no terminal"; primary = delegate { AppIndex.Terminal(Agents.LastProjectPath(), cmd); }; return; }
@@ -733,20 +967,24 @@ namespace Prisma
         {
             string t = box.Text.Trim();
             if ((mods & ModifierKeys.Control) != 0) { Dismiss(); SearchWindow.Open(t); return; }
-            if ((mods & ModifierKeys.Alt) != 0) { Dismiss(); Agents.NewSession("claude", t); return; }
+            if ((mods & ModifierKeys.Alt) != 0) { Dismiss(); Agents.NewSession(Assistants.SessionTool, t); return; }
             if (t.Length == 0) { box.Focus(); return; }
             Dismiss();
             if (primary != null) { primary(); return; }
             if (InlineAsk) { SearchWindow.AskInline(t); return; }
-            string url = Config.S.Assistant == "chatgpt" ? "https://chatgpt.com/?q=" : "https://claude.ai/new?q=";
-            AppIndex.Open(url + Uri.EscapeDataString(t), null);
+            AppIndex.Open(Assistants.WebUrl(t), null);
         }
 
         void OnKey(object s, KeyEventArgs e)
         {
-            if (e.Key == Key.Escape) { e.Handled = true; suppressed = true; Dismiss(); return; }
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                if (Editing) { ToggleEdit(); return; }
+                suppressed = true; Dismiss(); return;
+            }
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key == Key.Enter) { e.Handled = true; Run(Keyboard.Modifiers); }
+            if (key == Key.Enter && !Editing) { e.Handled = true; Run(Keyboard.Modifiers); }
         }
 
         // ------------------------------------------------------------ mostrar / esconder
@@ -757,11 +995,11 @@ namespace Prisma
             Spot(out left, out top);
             Left = left; Top = top;
             double s = App.Scale;
-            backdrop.Source = Glass.Snapshot((int)((left + M) * s), (int)((top + M) * s), (int)(PW * s), (int)(PH * s));
+            backdrop.Source = Glass.Snapshot((int)((left + m) * s), (int)((top + m) * s), (int)(pw * s), (int)(ph * s));
             Opacity = 0;
             foreach (var e in stagger) { e.Opacity = 0; e.RenderTransform = new TranslateTransform(0, 12); }
             zoom.CenterX = Width / 2; zoom.CenterY = Height / 2;
-            zoom.ScaleX = zoom.ScaleY = 0.975;
+            zoom.ScaleX = zoom.ScaleY = full ? 1.012 : 0.975;
             Show();
             Activate();
             box.Focus();
@@ -774,20 +1012,23 @@ namespace Prisma
                 var a = Ui.Anim(1, 460, Ui.EaseOut);
                 a.BeginTime = TimeSpan.FromMilliseconds(80 + i * 70);
                 e.BeginAnimation(OpacityProperty, a);
-                var m = Ui.Anim(0, 560, Ui.EaseOut);
-                m.BeginTime = a.BeginTime;
-                ((TranslateTransform)e.RenderTransform).BeginAnimation(TranslateTransform.YProperty, m);
+                var mv = Ui.Anim(0, 560, Ui.EaseOut);
+                mv.BeginTime = a.BeginTime;
+                ((TranslateTransform)e.RenderTransform).BeginAnimation(TranslateTransform.YProperty, mv);
                 i++;
             }
             clock.Start();
+            ticker.Start();
         }
 
         void Dismiss()
         {
             if (!IsVisible) return;
             clock.Stop();
+            ticker.Stop();
+            GlassPopup.CloseAll();
             var a = Ui.Anim(0, 160, Ui.EaseOut);
-            a.Completed += delegate { Hide(); BeginAnimation(OpacityProperty, null); Opacity = 1; backdrop.Source = null; };
+            a.Completed += delegate { Hide(); BeginAnimation(OpacityProperty, null); Opacity = 1; backdrop.Source = null; editLayer.Visibility = Visibility.Collapsed; };
             BeginAnimation(OpacityProperty, a);
         }
     }

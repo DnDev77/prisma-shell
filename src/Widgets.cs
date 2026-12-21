@@ -60,11 +60,18 @@ namespace Prisma
                 case "github": return new GitHubWidget(h);
                 case "timer": return new TimerWidget(h);
                 case "notes": return new NotesWidget(h);
+                case "weather": return new WeatherWidget(h);
+                case "network": return new NetWidget(h);
+                case "disk": return new DiskWidget(h);
+                case "battery": return new BatteryWidget(h);
+                case "world": return new WorldClockWidget(h);
+                case "countdown": return new CountdownWidget(h);
+                case "git": return new GitWidget(h);
             }
             return null;
         }
 
-        public static readonly string[] All = { "clock", "week", "reminder", "timer", "agents", "github", "media", "dev", "system", "notes" };
+        public static readonly string[] All = { "clock", "week", "weather", "world", "countdown", "reminder", "timer", "agents", "github", "git", "media", "dev", "system", "network", "disk", "battery", "notes" };
 
         public static string Title(string id)
         {
@@ -80,6 +87,13 @@ namespace Prisma
                 case "github": return "GitHub";
                 case "timer": return "Timer de foco";
                 case "notes": return "Nota rápida";
+                case "weather": return "Clima";
+                case "network": return "Rede";
+                case "disk": return "Disco";
+                case "battery": return "Bateria";
+                case "world": return "Relógio mundial";
+                case "countdown": return "Contagem regressiva";
+                case "git": return "Git do projeto";
             }
             return id;
         }
@@ -98,6 +112,13 @@ namespace Prisma
                 case "github": return "\uE80A";
                 case "timer": return "\uE916";
                 case "notes": return "\uE70B";
+                case "weather": return "\uE753";
+                case "network": return "\uE839";
+                case "disk": return "\uEDA2";
+                case "battery": return "\uEBA5";
+                case "world": return "\uE909";
+                case "countdown": return "\uE916";
+                case "git": return "\uE943";
             }
             return "\uE71D";
         }
@@ -234,7 +255,7 @@ namespace Prisma
             var root = new Grid();
             fillLayer = new Canvas { ClipToBounds = true, IsHitTestVisible = false };
             water = new Path();
-            var g = new LinearGradientBrush(Theme.C(0x9D6BFF, 235), Theme.C(0x7C4DFF, 235), 90);
+            var g = new LinearGradientBrush(Theme.C(Theme.AccentLightRgb, 235), Theme.C(Theme.AccentRgb, 235), 90);
             water.Fill = g;
             fillLayer.Children.Add(water);
             root.Children.Add(fillLayer);

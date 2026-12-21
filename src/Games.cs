@@ -314,13 +314,13 @@ namespace Prisma
             var dg = new DrawingGroup();
             var rect = new RectangleGeometry(new Rect(0, 0, 100, 100), 23, 23);
             dg.Children.Add(new GeometryDrawing(new LinearGradientBrush(Theme.C(0x2A2440), Theme.C(0x0B0A10), 90), new Pen(Theme.B(0xFFFFFF, 30), 1.2), rect));
-            var glow = new RadialGradientBrush(Theme.C(0x7C4DFF, 140), Theme.C(0x7C4DFF, 0));
+            var glow = new RadialGradientBrush(Theme.C(Theme.AccentRgb, 140), Theme.C(Theme.AccentRgb, 0));
             dg.Children.Add(new GeometryDrawing(glow, null, new EllipseGeometry(new Point(50, 56), 42, 36)));
             var ft = new FormattedText("\uE7FC", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Theme.Icons, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), 50, Brushes.White, 1.0);
             var geo = ft.BuildGeometry(new Point(0, 0));
             var b = geo.Bounds;
             geo.Transform = new TranslateTransform(50 - b.Left - b.Width / 2, 51 - b.Top - b.Height / 2);
-            var fill = new LinearGradientBrush(Theme.C(0xF1EBFF), Theme.C(0xB69CFF), 90);
+            var fill = new LinearGradientBrush(Theme.C(0xF1EBFF), Theme.C(Theme.AccentSoftRgb), 90);
             dg.Children.Add(new GeometryDrawing(fill, null, geo));
             dg.ClipGeometry = rect;
             dg.Freeze();
@@ -517,7 +517,7 @@ namespace Prisma
         // capa gerada (Epic/GOG sem arte local): degrade grafite + icone do jogo + nome
         static void Poster(Border cover, Game g)
         {
-            var grad = new LinearGradientBrush(Theme.C(0x2A2142), Theme.C(0x0E0D14), 90);
+            var grad = new LinearGradientBrush(Theme.C(Theme.AccentInkRgb), Theme.C(0x0E0D14), 90);
             cover.Background = grad;
             var img = new Image { Width = 64, Height = 64, HorizontalAlignment = HorizontalAlignment.Center };
             if (g.Exe != null && File.Exists(g.Exe)) Icons.GetAsync(g.Exe, 128, Icons.ICONONLY, delegate(ImageSource src) { img.Source = src; });

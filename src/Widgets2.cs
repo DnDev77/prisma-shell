@@ -29,7 +29,7 @@ namespace Prisma
         {
             var g = new Grid();
             spark = Assets.Orbit(h * 0.36, Theme.AccentLightBrush);
-            var badge = new Border { Width = h * 0.62, Height = h * 0.62, CornerRadius = new CornerRadius(h * 0.2), Background = Theme.B(0x7C4DFF, 46), Child = spark, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(h * 0.19, 0, 0, 0) };
+            var badge = new Border { Width = h * 0.62, Height = h * 0.62, CornerRadius = new CornerRadius(h * 0.2), Background = Theme.B(Theme.AccentRgb, 46), Child = spark, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(h * 0.19, 0, 0, 0) };
             g.Children.Add(badge);
             title = Ui.Text("", h * 0.235, Theme.TextBrush, FontWeights.SemiBold);
             sub = Ui.Text("", h * 0.19, Theme.SubBrush, FontWeights.Medium);
@@ -52,7 +52,7 @@ namespace Prisma
             if (Agents.Pending.Count > 0) { t = Agents.Pending.Count == 1 ? "1 pedido" : Agents.Pending.Count + " pedidos"; d = "toque para responder"; }
             else if (s != null) { t = (s.Source == "codex" ? "Codex" : "Claude") + (s.Project != null ? " · " + s.Project : ""); d = s.State == "working" ? "trabalhando…" : "aguardando você"; spin = s.State == "working"; }
             else if (Agents.Running > 0) { int n = Agents.Running; t = n == 1 ? "1 agente" : n + " agentes"; d = "rodando, sem tarefa"; }
-            else { t = "Nenhum agente"; d = "Claude Code · Codex"; }
+            else { t = "Nenhum agente"; d = "Claude, Codex, Gemini"; }
             string key = t + "|" + d + "|" + spin;
             if (key == lastKey) return;
             lastKey = key;
@@ -97,7 +97,7 @@ namespace Prisma
                 var allow = Ui.Button(Ui.M(Ui.Text("Permitir", 12, Theme.TextBrush, FontWeights.SemiBold), 12, 5, 12, 6), 13, Theme.AccentBrush, Theme.AccentLightBrush, delegate { Agents.Respond(req, "allow"); GlassPopup.CloseAll(); });
                 var btns = Ui.Row(deny, Ui.M(allow, 6, 0, 0, 0));
                 btns.Margin = new Thickness(0, 8, 0, 0);
-                var box = new Border { CornerRadius = new CornerRadius(12), Background = Theme.B(0x7C4DFF, 46), BorderBrush = Theme.B(0x9D6BFF, 110), BorderThickness = new Thickness(1), Padding = new Thickness(12, 9, 12, 10), Child = Ui.Col(txt, btns) };
+                var box = new Border { CornerRadius = new CornerRadius(12), Background = Theme.B(Theme.AccentRgb, 46), BorderBrush = Theme.B(Theme.AccentLightRgb, 110), BorderThickness = new Thickness(1), Padding = new Thickness(12, 9, 12, 10), Child = Ui.Col(txt, btns) };
                 root.Children.Add(Ui.M(box, 0, 0, 0, 8));
             }
             foreach (var s in Agents.Sessions.OrderByDescending(x => x.Updated))
@@ -106,6 +106,12 @@ namespace Prisma
                 var row = Ui.Col(Ui.Text(s.Name + (s.Project != null ? " · " + s.Project : ""), 12.5, Theme.TextBrush, FontWeights.SemiBold), Ui.Text(s.Detail ?? "", 11, Theme.SubBrush, FontWeights.Normal));
                 var b = Ui.Button(Ui.M(row, 10, 7, 10, 7), 10, Brushes.Transparent, Theme.B(0xFFFFFF, 20), delegate { GlassPopup.CloseAll(); Agents.Focus(ses); });
                 root.Children.Add(b);
+            }
+            foreach (var other in AiTools.OthersRunning.ToList())
+            {
+                var tool = other;
+                var row = Ui.Col(Ui.Text(tool.Name, 12.5, Theme.TextBrush, FontWeights.SemiBold), Ui.Text(tool.Running == 1 ? "rodando no terminal" : tool.Running + " rodando no terminal", 11, Theme.SubBrush, FontWeights.Normal));
+                root.Children.Add(Ui.Button(Ui.M(row, 10, 7, 10, 7), 10, Brushes.Transparent, Theme.B(0xFFFFFF, 20), delegate { GlassPopup.CloseAll(); Agents.FocusTool(tool); }));
             }
             if (Agents.Pending.Count == 0 && Agents.Sessions.Count == 0)
             {
@@ -145,7 +151,15 @@ namespace Prisma
             }
             var claude = Ui.Button(Ui.M(Ui.Text("Nova sessão Claude Code", 12, Theme.TextBrush, FontWeights.SemiBold), 12, 6, 12, 7), 14, Theme.AccentBrush, Theme.AccentLightBrush, delegate { GlassPopup.CloseAll(); Agents.NewSession("claude", null); });
             var codex = Ui.Button(Ui.M(Ui.Text("Codex", 12, Theme.TextBrush, FontWeights.Medium), 12, 6, 12, 7), 14, Theme.B(0xFFFFFF, 24), Theme.B(0xFFFFFF, 48), delegate { GlassPopup.CloseAll(); Agents.NewSession("codex", null); });
-            root.Children.Add(Ui.M(Ui.Row(claude, Ui.M(codex, 6, 0, 0, 0)), 0, 6, 0, 0));
+            var starts = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            starts.Children.Add(Ui.M(claude, 0, 0, 6, 6));
+            starts.Children.Add(Ui.M(codex, 0, 0, 6, 6));
+            foreach (var other in AiTools.InstalledTools.Where(x => x.Id != "claude" && x.Id != "codex"))
+            {
+                string oid = other.Id;
+                starts.Children.Add(Ui.M(Ui.Button(Ui.M(Ui.Text(other.Name, 12, Theme.TextBrush, FontWeights.Medium), 12, 6, 12, 7), 14, Theme.B(0xFFFFFF, 24), Theme.B(0xFFFFFF, 48), delegate { GlassPopup.CloseAll(); Agents.NewSession(oid, null); }), 0, 0, 6, 6));
+            }
+            root.Children.Add(starts);
             return root;
         }
     }
@@ -242,10 +256,10 @@ namespace Prisma
         {
             switch (level)
             {
-                case 1: return Theme.B(0x7C4DFF, 95);
-                case 2: return Theme.B(0x7C4DFF, 165);
-                case 3: return Theme.B(0x9D6BFF, 225);
-                case 4: return Theme.B(0xC9B5FF, 255);
+                case 1: return Theme.B(Theme.AccentRgb, 95);
+                case 2: return Theme.B(Theme.AccentRgb, 165);
+                case 3: return Theme.B(Theme.AccentLightRgb, 225);
+                case 4: return Theme.B(Theme.Mix(Theme.AccentRgb, 0xFFFFFF, 0.6), 255);
             }
             return Theme.B(0xFFFFFF, 22);
         }

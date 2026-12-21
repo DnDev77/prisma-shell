@@ -37,7 +37,7 @@ namespace Prisma
         static void AddCube(DrawingGroup dg)
         {
             dg.Children.Add(new GeometryDrawing(Lin(0, 0, 0, 1, 0.0, Theme.C(0x5A556B), 1.0, Theme.C(0x1C1A24)), null, G(PLeft)));
-            dg.Children.Add(new GeometryDrawing(Lin(1, 0, 0, 1, 0.0, Theme.C(0xB49BFF), 0.45, Theme.C(0x7C4DFF), 1.0, Theme.C(0x3A1D9E)), null, G(PRight)));
+            dg.Children.Add(new GeometryDrawing(Lin(1, 0, 0, 1, 0.0, Theme.C(Theme.AccentSoftRgb), 0.45, Theme.C(Theme.AccentRgb), 1.0, Theme.C(Theme.AccentDeepRgb)), null, G(PRight)));
             dg.Children.Add(new GeometryDrawing(Lin(0, 0, 1, 1, 0.0, Theme.C(0xFFFFFF), 1.0, Theme.C(0xC4BDD6)), null, G(PTop)));
             var hull = new Pen(Theme.B(0xFFFFFF, 40), 0.8) { LineJoin = PenLineJoin.Round };
             hull.Freeze();
@@ -71,8 +71,8 @@ namespace Prisma
             var rect = new RectangleGeometry(new Rect(0, 0, 100, 100), 23, 23);
             dg.Children.Add(new GeometryDrawing(Lin(0, 0, 0, 1, 0.0, Theme.C(0x27242F), 1.0, Theme.C(0x0B0A0F)), null, rect));
             var glow = new RadialGradientBrush { Center = new Point(0.62, 0.66), GradientOrigin = new Point(0.62, 0.66), RadiusX = 0.42, RadiusY = 0.42 };
-            glow.GradientStops.Add(new GradientStop(Theme.C(0x7C4DFF, 105), 0));
-            glow.GradientStops.Add(new GradientStop(Theme.C(0x7C4DFF, 0), 1));
+            glow.GradientStops.Add(new GradientStop(Theme.C(Theme.AccentRgb, 105), 0));
+            glow.GradientStops.Add(new GradientStop(Theme.C(Theme.AccentRgb, 0), 1));
             dg.Children.Add(new GeometryDrawing(glow, null, new RectangleGeometry(new Rect(0, 0, 100, 100))));
             var shadow = new RadialGradientBrush(Theme.C(0x000000, 150), Theme.C(0x000000, 0));
             dg.Children.Add(new GeometryDrawing(shadow, null, new EllipseGeometry(new Point(50, 81.5), 25, 4.6)));
@@ -91,10 +91,10 @@ namespace Prisma
                 "  <defs>\n" +
                 "    <clipPath id=\"tile\"><rect width=\"100\" height=\"100\" rx=\"23\"/></clipPath>\n" +
                 "    <linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#27242F\"/><stop offset=\"1\" stop-color=\"#0B0A0F\"/></linearGradient>\n" +
-                "    <radialGradient id=\"glow\" cx=\"0.62\" cy=\"0.66\" r=\"0.42\"><stop offset=\"0\" stop-color=\"#7C4DFF\" stop-opacity=\"0.41\"/><stop offset=\"1\" stop-color=\"#7C4DFF\" stop-opacity=\"0\"/></radialGradient>\n" +
+                "    <radialGradient id=\"glow\" cx=\"0.62\" cy=\"0.66\" r=\"0.42\"><stop offset=\"0\" stop-color=\"" + Theme.Hex(Theme.AccentRgb) + "\" stop-opacity=\"0.41\"/><stop offset=\"1\" stop-color=\"" + Theme.Hex(Theme.AccentRgb) + "\" stop-opacity=\"0\"/></radialGradient>\n" +
                 "    <radialGradient id=\"shadow\"><stop offset=\"0\" stop-color=\"#000\" stop-opacity=\"0.59\"/><stop offset=\"1\" stop-color=\"#000\" stop-opacity=\"0\"/></radialGradient>\n" +
                 "    <linearGradient id=\"left\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#5A556B\"/><stop offset=\"1\" stop-color=\"#1C1A24\"/></linearGradient>\n" +
-                "    <linearGradient id=\"right\" x1=\"1\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#B49BFF\"/><stop offset=\"0.45\" stop-color=\"#7C4DFF\"/><stop offset=\"1\" stop-color=\"#3A1D9E\"/></linearGradient>\n" +
+                "    <linearGradient id=\"right\" x1=\"1\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"" + Theme.Hex(Theme.AccentSoftRgb) + "\"/><stop offset=\"0.45\" stop-color=\"" + Theme.Hex(Theme.AccentRgb) + "\"/><stop offset=\"1\" stop-color=\"" + Theme.Hex(Theme.AccentDeepRgb) + "\"/></linearGradient>\n" +
                 "    <linearGradient id=\"top\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#C4BDD6\"/></linearGradient>\n" +
                 "    <linearGradient id=\"spine\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFF\" stop-opacity=\"0.75\"/><stop offset=\"1\" stop-color=\"#FFF\" stop-opacity=\"0.08\"/></linearGradient>\n" +
                 "    <linearGradient id=\"sheen\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFF\" stop-opacity=\"0.09\"/><stop offset=\"0.5\" stop-color=\"#FFF\" stop-opacity=\"0\"/></linearGradient>\n" +
@@ -175,7 +175,7 @@ namespace Prisma
             {
                 dc.DrawRectangle(new LinearGradientBrush(Theme.C(0x0D0C11), Theme.C(0x050407), 90), null, new Rect(0, 0, W, H));
                 Blob(dc, W * 0.5, H * -0.1, W * 0.7, Theme.C(0x2A2833, 120));
-                Blob(dc, W * 0.76, H * 0.16, W * 0.46, Theme.C(0x7C4DFF, 44));
+                Blob(dc, W * 0.76, H * 0.16, W * 0.46, Theme.C(Theme.AccentRgb, 44));
                 Blob(dc, W * 0.16, H * 0.9, W * 0.6, Theme.C(0x1E1C26, 120));
                 // poeira de estrelas: pontos pequenos e neutros, sem brilhos
                 for (int i = 0; i < 260; i++)
@@ -195,11 +195,11 @@ namespace Prisma
                     var rimBrush = new RadialGradientBrush();
                     rimBrush.Center = new Point(0.5, 0); rimBrush.GradientOrigin = new Point(0.5, 0);
                     rimBrush.RadiusX = 0.45; rimBrush.RadiusY = 0.08;
-                    rimBrush.GradientStops.Add(new GradientStop(Theme.C((uint)(i == 1 ? 0xE9E1FF : 0x9D6BFF), (byte)(i == 1 ? 230 : 26)), 0));
-                    rimBrush.GradientStops.Add(new GradientStop(Theme.C(0x7C4DFF, 0), 1));
+                    rimBrush.GradientStops.Add(new GradientStop(Theme.C((uint)(i == 1 ? 0xE9E1FF : Theme.AccentLightRgb), (byte)(i == 1 ? 230 : 26)), 0));
+                    rimBrush.GradientStops.Add(new GradientStop(Theme.C(Theme.AccentRgb, 0), 1));
                     dc.DrawEllipse(null, new Pen(rimBrush, i == 1 ? W / 1400.0 : W / 3840.0 * i * 7), new Point(cx, cy), R, R);
                 }
-                Blob(dc, cx, H * 0.8, W * 0.32, Theme.C(0x7C4DFF, 40));
+                Blob(dc, cx, H * 0.8, W * 0.32, Theme.C(Theme.AccentRgb, 40));
             }
             Encode(path, W, H, dv);
         }
@@ -245,7 +245,7 @@ namespace Prisma
             var edge = new Pen(Theme.B(0xFFFFFF, (byte)(60 + lum * 150)), w * 1.3) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
             dc.DrawLine(edge, ul, c); dc.DrawLine(edge, c, ur);
             dc.DrawLine(new Pen(Lin(0, 0, 0, 1, 0.0, Theme.C(0xFFFFFF, (byte)(40 + lum * 120)), 1.0, Theme.C(0xFFFFFF, 6)), w), c, b);
-            if (acc > 0.3) dc.DrawLine(new Pen(Lin(0, 0, 0, 1, 0.0, Theme.C(0xB49BFF, (byte)(120 * acc)), 1.0, Theme.C(0x7C4DFF, 0)), w * 1.2), ur, lr);
+            if (acc > 0.3) dc.DrawLine(new Pen(Lin(0, 0, 0, 1, 0.0, Theme.C(Theme.AccentSoftRgb, (byte)(120 * acc)), 1.0, Theme.C(Theme.AccentRgb, 0)), w * 1.2), ur, lr);
         }
 
         // ------------------------------------------------------------ variacoes: nebulosa, grafite, aurora (mesmo acento violeta)
@@ -271,8 +271,8 @@ namespace Prisma
                     // cena 3D: cubos de vidro grafite flutuando, luz violeta vindo de tras
                     dc.DrawRectangle(new LinearGradientBrush(Theme.C(0x111016), Theme.C(0x050407), 90), null, new Rect(0, 0, W, H));
                     Blob(dc, W * 0.45, H * -0.05, W * 0.75, Theme.C(0x2C2A35, 130));
-                    Blob(dc, W * 0.66, H * 0.5, W * 0.34, Theme.C(0x7C4DFF, 64));
-                    Blob(dc, W * 0.62, H * 0.62, W * 0.16, Theme.C(0xB49BFF, 30));
+                    Blob(dc, W * 0.66, H * 0.5, W * 0.34, Theme.C(Theme.AccentRgb, 64));
+                    Blob(dc, W * 0.62, H * 0.62, W * 0.16, Theme.C(Theme.AccentSoftRgb, 30));
                     Blob(dc, W * 0.1, H * 1.0, W * 0.4, Theme.C(0x1E1C26, 140));
                     far = new DrawingVisual();
                     using (var fc = far.RenderOpen())
@@ -294,9 +294,9 @@ namespace Prisma
                 else if (variant == "graphite")
                 {
                     dc.DrawRectangle(new LinearGradientBrush(Theme.C(0x16151B), Theme.C(0x08070B), 90), null, new Rect(0, 0, W, H));
-                    Blob(dc, W * 0.08, H * 1.02, W * 0.55, Theme.C(0x7C4DFF, 40));
+                    Blob(dc, W * 0.08, H * 1.02, W * 0.55, Theme.C(Theme.AccentRgb, 40));
                     Blob(dc, W * 0.92, H * -0.05, W * 0.4, Theme.C(0x2A2833, 90));
-                    Blob(dc, W * 0.5, H * 0.5, W * 0.18, Theme.C(0x7C4DFF, 22));
+                    Blob(dc, W * 0.5, H * 0.5, W * 0.18, Theme.C(Theme.AccentRgb, 22));
                     Cube(dc, W * 0.5, H * 0.47, H * 0.07, 0.6, 0.9);
                 }
                 else // aurora
@@ -318,7 +318,7 @@ namespace Prisma
                             }
                             g.Freeze();
                             double f = k / 70.0;
-                            uint col = f < 0.3 ? 0xB69CFFu : f < 0.7 ? 0x9D6BFFu : 0x7C4DFFu;
+                            uint col = f < 0.3 ? Theme.AccentSoftRgb : f < 0.7 ? Theme.AccentLightRgb : Theme.AccentRgb;
                             byte a = (byte)Math.Max(3, (band == 1 ? 22 : 15) * (1 - f));
                             dc.DrawGeometry(null, new Pen(Theme.B(col, a), W / 260.0), g);
                         }

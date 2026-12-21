@@ -58,16 +58,11 @@ namespace Prisma
             return null;
         }
 
-        static bool availCache;
-        static DateTime availAt = DateTime.MinValue;
-        public static bool Available
-        {
-            get
-            {
-                if ((DateTime.Now - availAt).TotalSeconds > 60) { availCache = FindClaude() != null; availAt = DateTime.Now; }
-                return availCache;
-            }
-        }
+        // O assistente escolhido responde aqui dentro (a CLI dele está instalada)?
+        public static bool Available { get { return Assistants.Inline; } }
+
+        public string Who = "Claude";            // quem respondeu (rodapé da resposta)
+        string prevQ, prevA, curQ;
 
         public void Start(string question, bool followUp, string image)
         {
@@ -78,7 +73,163 @@ namespace Prisma
             string prompt = question;
             if (image != null)
                 prompt += "\n\n[A captura de tela está no arquivo " + Path.GetFileName(image) + " na pasta atual. Abra a imagem com a ferramenta Read antes de responder.]";
-            Run(prompt, followUp, true);
+            var a = image != null ? Assistants.ForImage() : Assistants.Current;
+            if (a == null) { Finish("Nenhuma IA instalada consegue olhar a tela. Instale o Claude Code pelo Prisma Hub.", true); return; }
+            Who = a.Name;
+            curQ = question;
+            if (!followUp) prevQ = prevA = null;
+            if (a.Id == "claude") Run(prompt, followUp, true);
+            else RunPlain(a, question, followUp, image);
+        }
+
+        static readonly string Guide = "Responda em português do Brasil, direto ao ponto e curto, com Markdown simples. Use blocos de código quando houver comandos. Não use travessões; prefira vírgulas ou frases curtas.";
+
+        // Aspas para um argumento de linha de comando do Windows.
+        static string Quote(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "\"\"";
+            var sb = new StringBuilder("\"");
+            int bs = 0;
+            foreach (char c in s)
+            {
+                if (c == '\\') { bs++; continue; }
+                if (c == '"') { sb.Append('\\', bs * 2 + 1); sb.Append('"'); bs = 0; continue; }
+                if (bs > 0) { sb.Append('\\', bs); bs = 0; }
+                sb.Append(c);
+            }
+            sb.Append('\\', bs * 2);
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        // Texto seguro para passar como argumento por um .cmd (cmd.exe): sem aspas, % nem quebras.
+        static string CmdSafe(string s)
+        {
+            s = (s ?? "").Replace("\r", " ").Replace("\n", " ").Replace('"', '\u201D').Replace('%', '\uFF05').Replace('!', '\uFF01').Replace('\\', '/');
+            return s.Length > 6000 ? s.Substring(0, 6000) : s;
+        }
+
+        // Codex, Gemini, Copilot, Qwen e Ollama: texto puro no stdout, sem JSON.
+        void RunPlain(AssistantDef a, string question, bool followUp, string image)
+        {
+            string exe = Assistants.Exe(a);
+            if (exe == null)
+            {
+                var tool = AiTools.Get(a.Tool);
+                Finish(a.Name + " não está instalado. " + (tool != null ? "Instale pelo Prisma Hub ou com: " + tool.Install : "Instale em ollama.com e baixe um modelo com: ollama pull " + Config.S.OllamaModel), true);
+                return;
+            }
+            var body = new StringBuilder(Guide).Append("\n\n");
+            if (followUp && prevQ != null) body.Append("Pergunta anterior: ").Append(prevQ).Append("\nSua resposta: ").Append(prevA ?? "").Append("\n\nNova pergunta: ");
+            body.Append(question);
+            string args; bool stdin = true;
+            switch (a.Id)
+            {
+                case "codex":
+                    args = "exec --skip-git-repo-check --color never" + (image != null ? " -i " + Quote(image) : "") + " -";
+                    break;
+                case "gemini":
+                case "qwen":
+                    if (image != null) body.Append("\n\n@").Append(Path.GetFileName(image));
+                    args = "";
+                    break;
+                case "copilot":
+                    args = "-p " + Quote(CmdSafe(body.ToString()));
+                    stdin = false;
+                    break;
+                default: // ollama
+                    args = "run " + Quote(string.IsNullOrWhiteSpace(Config.S.OllamaModel) ? "llama3.2" : Config.S.OllamaModel.Trim());
+                    break;
+            }
+            viaCmd = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+            var psi = new ProcessStartInfo
+            {
+                FileName = viaCmd ? "cmd.exe" : exe,
+                Arguments = viaCmd ? "/d /s /c \"\"" + exe + "\" " + args + "\"" : args,
+                WorkingDirectory = Dir,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = new UTF8Encoding(false),
+                StandardErrorEncoding = new UTF8Encoding(false)
+            };
+            psi.EnvironmentVariables["PRISMA_ASK"] = "1";
+            psi.EnvironmentVariables["NO_COLOR"] = "1";
+            psi.EnvironmentVariables["FORCE_COLOR"] = "0";
+            Process p;
+            try { p = Process.Start(psi); }
+            catch (Exception ex) { Finish("Não consegui abrir o " + a.Name + ": " + ex.Message, true); return; }
+            proc = p;
+            var err = new StringBuilder();
+            p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) lock (err) { if (err.Length < 8000) err.AppendLine(e.Data); } };
+            p.BeginErrorReadLine();
+            try
+            {
+                if (stdin)
+                {
+                    var bytes = new UTF8Encoding(false).GetBytes(body.ToString());
+                    p.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+                    p.StandardInput.BaseStream.Flush();
+                }
+                p.StandardInput.Close();
+            }
+            catch { }
+            string id = a.Id, name = a.Name;
+            var t = new Thread(delegate()
+            {
+                var buf = new char[512];
+                try
+                {
+                    int n;
+                    while ((n = p.StandardOutput.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        string all;
+                        lock (text) { text.Append(buf, 0, n); all = Tidy(id, text.ToString()); }
+                        App.UI(delegate { if (proc == p) { var h = Delta; if (h != null) h(all); } });
+                    }
+                    p.WaitForExit(4000);
+                }
+                catch { }
+                int code = 0;
+                try { code = p.HasExited ? p.ExitCode : 0; } catch { }
+                string errText;
+                lock (err) errText = err.ToString();
+                string final;
+                lock (text) final = Tidy(id, text.ToString());
+                App.UI(delegate
+                {
+                    if (proc != p) return;
+                    proc = null;
+                    if (cancelled) return;
+                    if (final.Length == 0)
+                    {
+                        string e = Clean(errText);
+                        if (e.Length > 600) e = e.Substring(e.Length - 600);
+                        string how = id == "ollama" ? "ollama run " + Config.S.OllamaModel : AiTools.Get(id).Cmd;
+                        Finish(e.Length > 0 ? e : "O " + name + " não respondeu. Rode " + how + " uma vez no terminal para entrar na conta.", true);
+                        return;
+                    }
+                    prevQ = curQ; prevA = final;
+                    Finish(final, code != 0 && final.Length < 40);
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // Limpa cores ANSI e o rodapé de uso que algumas CLIs imprimem.
+        static string Tidy(string id, string s)
+        {
+            s = Regex.Replace(s ?? "", @"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07", "").Replace("\r", "");
+            if (id == "copilot")
+            {
+                int cut = s.IndexOf("\nTotal usage est", StringComparison.OrdinalIgnoreCase);
+                if (cut < 0) cut = s.IndexOf("\nTotal duration", StringComparison.OrdinalIgnoreCase);
+                if (cut >= 0) s = s.Substring(0, cut);
+            }
+            return s.Trim();
         }
 
         void Run(string prompt, bool followUp, bool full)
@@ -394,7 +545,7 @@ namespace Prisma
                     Inline(bold.Inlines, tok.Substring(2, tok.Length - 4));
                     into.Add(bold);
                 }
-                else into.Add(new Run(" " + tok.Substring(1, tok.Length - 2) + " ") { FontFamily = Mono, FontSize = 13, Background = Theme.B(0xFFFFFF, 22), Foreground = Theme.B(0xD8CCFF, 255) });
+                else into.Add(new Run(" " + tok.Substring(1, tok.Length - 2) + " ") { FontFamily = Mono, FontSize = 13, Background = Theme.B(0xFFFFFF, 22), Foreground = Theme.B(Theme.Mix(Theme.AccentRgb, 0xFFFFFF, 0.7), 255) });
                 i = m.Index + m.Length;
             }
             if (i < s.Length) into.Add(new Run(s.Substring(i)));

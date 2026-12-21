@@ -31,12 +31,14 @@ namespace Prisma
         enum Mode { Idle, Live, Agent, Expanded, Toast }
 
         const double W = 780, H = 250, EW = 640, EH = 186;
+        const double IS = 0.88;        // a Ilha inteira um pouco menor (escala a partir do topo central)
+        const double IdleW = 64, IdleH = 21;
         Mode mode = Mode.Idle;
-        double curW = 120, curH = 7, vW, vH, goalW = 120, goalH = 7, toastW = 470, toastH = 74;
+        double curW = IdleW, curH = IdleH, vW, vH, goalW = IdleW, goalH = IdleH, toastW = 470, toastH = 74;
         readonly Canvas root = new Canvas();
         readonly Path shape = new Path();
         readonly Canvas clipHost = new Canvas();
-        readonly Grid live = new Grid(), agentLive = new Grid(), expanded = new Grid(), toast = new Grid();
+        readonly Grid live = new Grid(), agentLive = new Grid(), expanded = new Grid(), toast = new Grid(), idleView = new Grid();
         FrameworkElement shown;
         double scale = 1;
         RECT monitor;
@@ -94,13 +96,15 @@ namespace Prisma
             shape.Effect = Ui.Shadow(26, 6, 0.5);
             root.Children.Add(shape);
             root.Children.Add(clipHost);
+            root.RenderTransform = new ScaleTransform(IS, IS, W / 2, 0);
             Content = root;
 
             BuildLive();
             BuildAgentLive();
             BuildExpanded();
             BuildToast();
-            foreach (var v in new FrameworkElement[] { live, agentLive, expanded, toast }) { v.Opacity = 0; v.Visibility = Visibility.Collapsed; clipHost.Children.Add(v); }
+            BuildIdle();
+            foreach (var v in new FrameworkElement[] { live, agentLive, expanded, toast, idleView }) { v.Opacity = 0; v.Visibility = Visibility.Collapsed; clipHost.Children.Add(v); }
 
             DragEnter += delegate(object s, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) { tab = 2; ShowTab(); Expand(false); } };
             DragOver += delegate(object s, DragEventArgs e) { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; leftAt = DateTime.MaxValue; };
@@ -141,7 +145,7 @@ namespace Prisma
                 if (toastRequest != null || Modes.Quiet) return;   // nao atropela um pedido de permissao; silencio no Modo Jogo
                 var ses = s;
                 Sounds.Play("done");
-                ShowToast(title, sub ?? "", null, true, 8, 520, new ToastButton("Abrir", true, delegate { Agents.Focus(ses); }));
+                ShowToast(title, sub ?? "", null, true, 6, 520, new ToastButton("Abrir", true, delegate { Agents.Focus(ses); }));
             };
             Agents.CommandDone += OnCommandDone;
             Modes.Changed += delegate { if (modeLabel != null) modeLabel.Text = Modes.Quiet ? "Sair do jogo" : "Jogo"; };
@@ -169,6 +173,15 @@ namespace Prisma
         static FrameworkElement Spark(double size, Brush fill) { return Assets.Orbit(size, fill); }
 
         // ------------------------------------------------------------ construcao das vistas
+        // repouso: pilula pequena com o cubo do Prisma
+        void BuildIdle()
+        {
+            idleView.Width = IdleW; idleView.Height = IdleH;
+            var cube = new Image { Source = Assets.Mark(), Width = 15, Height = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 0, 0) };
+            RenderOptions.SetBitmapScalingMode(cube, BitmapScalingMode.HighQuality);
+            idleView.Children.Add(cube);
+        }
+
         void BuildLive()
         {
             live.Width = 250; live.Height = 32;
@@ -213,7 +226,8 @@ namespace Prisma
             aiBadge = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5), Background = Theme.AccentLightBrush, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
             tabShelfBtn = Tab("Bandeja", 2);
             tabClipBtn = Tab("Copiados", 3);
-            var tabs = Ui.Row(tabHomeBtn, Ui.M(tabAiBtn, 4, 0, 0, 0), Ui.VCenter(aiBadge), Ui.M(tabClipBtn, 4, 0, 0, 0), Ui.M(tabShelfBtn, 4, 0, 0, 0));
+            var brand = new Image { Source = Assets.Mark(), Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            var tabs = Ui.Row(brand, tabHomeBtn, Ui.M(tabAiBtn, 4, 0, 0, 0), Ui.VCenter(aiBadge), Ui.M(tabClipBtn, 4, 0, 0, 0), Ui.M(tabShelfBtn, 4, 0, 0, 0));
             tabs.VerticalAlignment = VerticalAlignment.Center;
             top.Children.Add(tabs);
             var gear = Ui.Button(Ui.Glyph("\uE713", 13, Theme.SubBrush), 13, Brushes.Transparent, Theme.B(0xFFFFFF, 26), delegate { Collapse(); CustomizeWindow.Open(); });
@@ -555,7 +569,7 @@ namespace Prisma
             if (toastRequest != r) Sounds.Play("notice");
             toastRequest = r;
             var req = r;
-            ShowToast("Claude quer usar " + Agents.ToolName(r.Tool) + (r.Project != null ? " · " + r.Project : ""), r.Summary ?? "", null, true, 88, 620,
+            ShowToast("Claude quer usar " + Agents.ToolName(r.Tool) + (r.Project != null ? " · " + r.Project : ""), r.Summary ?? "", null, true, 40, 620,
                 new ToastButton("Terminal", false, delegate { Agents.Respond(req, "ask"); }),
                 new ToastButton("Negar", false, delegate { Agents.Respond(req, "deny"); }),
                 new ToastButton("Permitir", true, delegate { Agents.Respond(req, "allow"); }));
@@ -629,7 +643,7 @@ namespace Prisma
                 btns.VerticalAlignment = VerticalAlignment.Center;
                 Grid.SetColumn(btns, 1);
                 g.Children.Add(btns);
-                aiList.Children.Add(new Border { Child = g, CornerRadius = new CornerRadius(12), Background = Theme.B(0x7C4DFF, 46), BorderBrush = Theme.B(0x9D6BFF, 120), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 6) });
+                aiList.Children.Add(new Border { Child = g, CornerRadius = new CornerRadius(12), Background = Theme.B(Theme.AccentRgb, 46), BorderBrush = Theme.B(Theme.AccentLightRgb, 120), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 6) });
             }
 
             foreach (var s in Agents.Sessions.OrderByDescending(x => x.State == "waiting").ThenByDescending(x => x.State == "working").ThenByDescending(x => x.Updated).Take(6))
@@ -649,17 +663,38 @@ namespace Prisma
                 Grid.SetColumn(col, 1);
                 g.Children.Add(col);
                 bool hot = s.State == "working" || s.State == "waiting";
-                var chip = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Center, Background = hot ? Theme.B(0x7C4DFF, 70) : Theme.B(0xFFFFFF, 20), Child = Ui.Text(StateText(s), 10.5, hot ? Theme.TextBrush : Theme.SubBrush, FontWeights.SemiBold) };
+                var chip = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Center, Background = hot ? Theme.B(Theme.AccentRgb, 70) : Theme.B(0xFFFFFF, 20), Child = Ui.Text(StateText(s), 10.5, hot ? Theme.TextBrush : Theme.SubBrush, FontWeights.SemiBold) };
                 Grid.SetColumn(chip, 2);
                 g.Children.Add(chip);
                 var row = Ui.Button(g, 10, Brushes.Transparent, Theme.B(0xFFFFFF, 18), delegate { Collapse(); Agents.Focus(ses); });
                 aiList.Children.Add(row);
             }
 
+            // outras CLIs (Gemini, Copilot, Qwen...) aparecem pelo processo, sem hooks
+            foreach (var other in AiTools.OthersRunning.ToList())
+            {
+                var tool = other;
+                var g = new Grid { Height = 40, Margin = new Thickness(8, 0, 8, 0) };
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+                g.ColumnDefinitions.Add(new ColumnDefinition());
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var ic = Ui.Glyph(tool.Glyph, 14, Theme.TextBrush);
+                ic.HorizontalAlignment = HorizontalAlignment.Left; ic.VerticalAlignment = VerticalAlignment.Center;
+                g.Children.Add(ic);
+                var col = Ui.VCenter(Ui.Col(Ui.Text(tool.Name, 12, Theme.TextBrush, FontWeights.SemiBold), Ui.M(Ui.Text("No terminal", 11, Theme.SubBrush, FontWeights.Normal), 0, 1, 0, 0)));
+                col.Margin = new Thickness(0, 0, 10, 0);
+                Grid.SetColumn(col, 1);
+                g.Children.Add(col);
+                var chip = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Center, Background = Theme.B(0xFFFFFF, 20), Child = Ui.Text(tool.Running == 1 ? "rodando" : tool.Running + " rodando", 10.5, Theme.SubBrush, FontWeights.SemiBold) };
+                Grid.SetColumn(chip, 2);
+                g.Children.Add(chip);
+                aiList.Children.Add(Ui.Button(g, 10, Brushes.Transparent, Theme.B(0xFFFFFF, 18), delegate { Collapse(); Agents.FocusTool(tool); }));
+            }
+
             if (aiList.Children.Count == 0)
             {
-                var empty = Ui.Col(Ui.Text(Agents.ClaudeProcs + Agents.CodexProcs > 0 ? "Agente rodando, sem tarefa no momento" : "Nenhum agente ativo", 14, Theme.TextBrush, FontWeights.SemiBold),
-                    Ui.M(Ui.Text("Rode claude ou codex no terminal: tarefas, pedidos de permissão e conclusões aparecem aqui.", 11.5, Theme.SubBrush, FontWeights.Normal), 0, 4, 0, 0));
+                var empty = Ui.Col(Ui.Text(Agents.Running > 0 ? "Agente rodando, sem tarefa no momento" : "Nenhum agente ativo", 14, Theme.TextBrush, FontWeights.SemiBold),
+                    Ui.M(Ui.Text("Rode claude, codex, gemini ou outra CLI de IA no terminal: tarefas, pedidos de permissão e conclusões aparecem aqui.", 11.5, Theme.SubBrush, FontWeights.Normal), 0, 4, 0, 0));
                 ((TextBlock)empty.Children[1]).TextWrapping = TextWrapping.Wrap;
                 empty.VerticalAlignment = VerticalAlignment.Center;
                 empty.Margin = new Thickness(6, 22, 12, 0);
@@ -680,7 +715,7 @@ namespace Prisma
             FrameworkElement view = null;
             switch (m)
             {
-                case Mode.Idle: goalW = 120; goalH = 7; break;
+                case Mode.Idle: goalW = IdleW; goalH = IdleH; view = idleView; break;
                 case Mode.Live: goalW = 250; goalH = 32; view = live; break;
                 case Mode.Agent: goalW = 320; goalH = 32; view = agentLive; UpdateAgentLive(); break;
                 case Mode.Expanded: goalW = EW; goalH = EH; view = expanded; break;
@@ -751,10 +786,13 @@ namespace Prisma
             POINT p;
             Native.GetCursorPos(out p);
             double x = p.X / scale - Left, y = p.Y / scale - Top;
+            double cw = curW * IS, ch = curH * IS;
             bool dragging = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
-            double half = Math.Max(curW, 160) / 2 + 14;
-            bool inside = x >= W / 2 - half && x <= W / 2 + half && y >= -2 && y <= curH + 14;
-            bool trigger = Math.Abs(x - W / 2) <= Math.Max(150, curW / 2) && y >= -2 && y <= Math.Max(6, (mode == Mode.Agent || mode == Mode.Live) ? curH : 6);
+            double half = Math.Max(cw, 140) / 2 + 14;
+            bool inside = x >= W / 2 - half && x <= W / 2 + half && y >= -2 && y <= ch + 14;
+            bool onPill = Math.Abs(x - W / 2) <= cw / 2 + 6 && y >= -2 && y <= ch;
+            bool topEdge = Math.Abs(x - W / 2) <= Math.Max(130, cw / 2) && y >= -2 && y <= 6;
+            bool trigger = topEdge || (onPill && mode != Mode.Expanded);
             if (mode == Mode.Toast) return;
             if (mode != Mode.Expanded)
             {

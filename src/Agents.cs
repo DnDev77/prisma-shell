@@ -49,7 +49,8 @@ namespace Prisma
         public static bool Busy { get { return Sessions.Any(s => s.State == "working" || s.State == "waiting") || Pending.Count > 0; } }
         public static int Working { get { return Sessions.Count(s => s.State == "working"); } }
         public static int Waiting { get { return Sessions.Count(s => s.State == "waiting"); } }
-        public static int Running { get { return Math.Max(ClaudeProcs + CodexProcs, Sessions.Count); } }
+        public static int Running { get { return Math.Max(AiTools.All.Sum(t => t.Running), Sessions.Count); } }
+        public static int OtherProcs { get { return AiTools.OthersRunning.Sum(t => t.Running); } }
 
         public static void Start()
         {
@@ -177,8 +178,9 @@ namespace Prisma
                     string nt = S(d, "notification_type"), msg = S(d, "message");
                     if (nt == "idle_prompt")
                     {
-                        ses.State = "waiting"; ses.Detail = "Esperando sua resposta";
-                        Say(ses, "Claude está esperando você", ses.Project ?? "Claude Code");
+                        // aviso de ocioso (60 s depois de terminar): nao e um pedido, entao a Ilha nao fica presa nele
+                        if (ses.State != "working") ses.State = "done";
+                        ses.Detail = "Esperando a próxima tarefa";
                     }
                     else if (nt == "permission_prompt")
                     {
@@ -287,6 +289,14 @@ namespace Prisma
             foreach (var p in Pending.Where(x => (DateTime.Now - x.At).TotalSeconds > 92).ToList()) { Pending.Remove(p); changed = true; }
             foreach (var s in Sessions.Where(x => (x.State == "done" || x.State == "idle") && (DateTime.Now - x.Updated).TotalMinutes > 45).ToList()) { Sessions.Remove(s); changed = true; }
             // sem nenhum processo do agente vivo, a sessao acabou (fechou o terminal sem SessionEnd)
+            // estados velhos expiram: "aguardando" sem pedido pendente (respondido no terminal) e "trabalhando" sem nenhum
+            // evento por muito tempo (interrompido com Esc, o Claude Code nao avisa que parou)
+            foreach (var s in Sessions)
+            {
+                double idle = (DateTime.Now - s.Updated).TotalMinutes;
+                if (s.State == "waiting" && idle > 3 && !Pending.Any(p => p.SessionId == s.Id)) { s.State = "done"; changed = true; }
+                else if (s.State == "working" && idle > 20) { s.State = "idle"; s.Detail = "Sem atividade"; changed = true; }
+            }
             if (ClaudeProcs == 0 && scanned) foreach (var s in Sessions.Where(x => x.Source == "claude" && (DateTime.Now - x.Updated).TotalSeconds > 20).ToList()) { Sessions.Remove(s); changed = true; }
             if (changed) Raise();
         }
@@ -294,57 +304,69 @@ namespace Prisma
         // ------------------------------------------------------------ processos rodando (WMI, em segundo plano)
         static bool scanned;
 
-        static int lastNodes = -1, nodeClaude, nodeCodex, scans;
+        static int lastNodes = -1, scans;
+        static int[] nodeHits = new int[0];
 
         // Barato: lista processos por nome; so consulta a linha de comando (WMI) dos node.exe quando a quantidade muda.
         static void Scan()
         {
-            int claude = 0, codex = 0;
+            var tools = AiTools.All;
+            var counts = new int[tools.Count];
             try
             {
-                foreach (var p in System.Diagnostics.Process.GetProcessesByName("claude"))
-                {
-                    string path = (Native.ProcessPath((uint)p.Id) ?? "").ToLowerInvariant();
-                    p.Dispose();
-                    if (path.Contains("anthropicclaude") || path.Contains("\\windowsapps\\")) continue; // Claude Desktop
-                    claude++;
-                }
                 foreach (var p in System.Diagnostics.Process.GetProcesses())
                 {
                     string n = p.ProcessName.ToLowerInvariant();
+                    int id = p.Id;
                     p.Dispose();
-                    if (n.StartsWith("codex")) codex++;
+                    for (int i = 0; i < tools.Count; i++)
+                    {
+                        var t = tools[i];
+                        bool hit = false;
+                        foreach (var pn in t.Procs) if (t.Id == "codex" ? n.StartsWith(pn) : n == pn) { hit = true; break; }
+                        if (!hit) continue;
+                        string path = (Native.ProcessPath((uint)id) ?? "").ToLowerInvariant();
+                        if (path.Contains("anthropicclaude") || path.Contains("\\windowsapps\\")) continue; // apps de desktop (Claude, Copilot)
+                        counts[i]++;
+                    }
                 }
                 var nodes = System.Diagnostics.Process.GetProcessesByName("node");
                 int nodeCount = nodes.Length;
                 foreach (var p in nodes) p.Dispose();
                 scans++;
-                if (nodeCount == 0) { nodeClaude = nodeCodex = 0; }
-                else if (nodeCount != lastNodes || scans % 10 == 0)
+                if (nodeCount == 0) nodeHits = new int[tools.Count];
+                else if (nodeCount != lastNodes || scans % 10 == 0 || nodeHits.Length != tools.Count)
                 {
-                    int c = 0, x = 0;
+                    var hits = new int[tools.Count];
                     using (var q = new System.Management.ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name='node.exe'"))
                     using (var res = q.Get())
                         foreach (System.Management.ManagementObject o in res)
                         {
                             string cmd = ((o["CommandLine"] as string) ?? "").ToLowerInvariant();
                             o.Dispose();
-                            if (cmd.Contains("claude-code") || cmd.Contains("@anthropic-ai")) c++;
-                            else if (cmd.Contains("@openai\\codex") || cmd.Contains("@openai/codex")) x++;
+                            for (int i = 0; i < tools.Count; i++)
+                                if (tools[i].Node.Any(s => cmd.Contains(s))) { hits[i]++; break; }
                         }
-                    nodeClaude = c; nodeCodex = x;
+                    nodeHits = hits;
                 }
                 lastNodes = nodeCount;
-                claude += nodeClaude;
-                if (codex == 0) codex = nodeCodex;
+                for (int i = 0; i < tools.Count; i++)
+                {
+                    // claude soma (nativo + npm); os outros usam o node so quando nao ha processo proprio (o node costuma ser o pai)
+                    if (tools[i].Id == "claude") counts[i] += nodeHits[i];
+                    else if (counts[i] == 0) counts[i] = nodeHits[i];
+                }
             }
             catch (Exception ex) { Log.Write("agent scan: " + ex.Message); return; }
-            int c1 = claude, c2 = codex;
+            var result = counts;
             App.UI(delegate
             {
                 scanned = true;
-                if (c1 == ClaudeProcs && c2 == CodexProcs) return;
-                ClaudeProcs = c1; CodexProcs = c2;
+                bool diff = false;
+                for (int i = 0; i < tools.Count; i++) if (tools[i].Running != result[i]) { tools[i].Running = result[i]; diff = true; }
+                if (!diff) return;
+                ClaudeProcs = AiTools.Get("claude").Running;
+                CodexProcs = AiTools.Get("codex").Running;
                 Raise();
             });
         }
@@ -363,6 +385,15 @@ namespace Prisma
             WindowTracker.Activate(best.Hwnd);
         }
 
+        // Foca o terminal de uma CLI rodando (pelo título da janela).
+        public static void FocusTool(AiTool t)
+        {
+            var wins = WindowTracker.Windows.Where(w => w.Exe != null && TerminalExes.Contains(Path.GetFileName(w.Exe).ToLowerInvariant())).ToList();
+            var best = wins.FirstOrDefault(w => w.Title != null && (w.Title.IndexOf(t.Cmd, StringComparison.OrdinalIgnoreCase) >= 0 || w.Title.IndexOf(t.Name, StringComparison.OrdinalIgnoreCase) >= 0));
+            if (best == null) best = wins.FirstOrDefault();
+            if (best != null) WindowTracker.Activate(best.Hwnd);
+        }
+
         public static string LastProjectPath()
         {
             var s = Sessions.Where(x => x.Cwd != null).OrderByDescending(x => x.Updated).FirstOrDefault();
@@ -374,7 +405,8 @@ namespace Prisma
         public static void NewSession(string tool, string prompt)
         {
             string dir = LastProjectPath();
-            string cmd = tool;
+            var t = AiTools.Get(tool);
+            string cmd = t != null ? t.Cmd : tool;
             if (!string.IsNullOrWhiteSpace(prompt)) cmd += " '" + prompt.Replace("'", "''") + "'";
             AppIndex.Terminal(dir, cmd);
         }

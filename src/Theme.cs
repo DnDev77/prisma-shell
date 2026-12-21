@@ -10,12 +10,58 @@ using System.Windows.Shapes;
 
 namespace Prisma
 {
-    // Paleta Prisma Shell: grafite quase preto + um unico acento (violeta). Nada de paletas misturadas.
+    // Paleta Prisma Shell: grafite quase preto + um unico acento (violeta por padrao, trocavel). Nada de paletas misturadas.
     public static class Theme
     {
-        public static readonly Color Accent = C(0x7C4DFF);
-        public static readonly Color AccentLight = C(0x9D6BFF);
-        public static readonly Color AccentSoft = C(0xB69CFF);
+        // cores de destaque prontas (uma por vez, nunca misturadas)
+        public static readonly string[][] AccentPresets =
+        {
+            new[] { "Violeta", "7C4DFF" }, new[] { "Azul", "3D7BFF" }, new[] { "Ciano", "1FB6C9" }, new[] { "Verde", "2FBF71" },
+            new[] { "Âmbar", "F5A524" }, new[] { "Laranja", "FF6A3D" }, new[] { "Rosa", "FF4D8D" }, new[] { "Grafite", "C9C4D6" }
+        };
+        public const uint DefaultAccent = 0x7C4DFF;
+        public static uint AccentRgb, AccentLightRgb, AccentSoftRgb, AccentDeepRgb, AccentInkRgb;
+        public static Color Accent, AccentLight, AccentSoft;
+
+        static Theme() { SetAccent(DefaultAccent); }
+
+        // define o acento e deriva as variacoes (clara, suave, funda) misturando com branco/preto
+        public static void SetAccent(uint rgb)
+        {
+            rgb &= 0xFFFFFF;
+            AccentRgb = rgb;
+            if (rgb == DefaultAccent) { AccentLightRgb = 0x9D6BFF; AccentSoftRgb = 0xB69CFF; AccentDeepRgb = 0x3A1D9E; AccentInkRgb = 0x2A2142; }
+            else
+            {
+                AccentLightRgb = Mix(rgb, 0xFFFFFF, 0.22);
+                AccentSoftRgb = Mix(rgb, 0xFFFFFF, 0.45);
+                AccentDeepRgb = Mix(rgb, 0x000000, 0.53);
+                AccentInkRgb = Mix(rgb, 0x0E0D14, 0.78);
+            }
+            Accent = C(AccentRgb); AccentLight = C(AccentLightRgb); AccentSoft = C(AccentSoftRgb);
+            if (AccentBrush != null) { AccentBrush = B(Accent); AccentLightBrush = B(AccentLight); }
+        }
+
+        public static uint Mix(uint a, uint b, double t)
+        {
+            Func<int, int> ch = delegate(int shift)
+            {
+                int x = (int)((a >> shift) & 0xFF), y = (int)((b >> shift) & 0xFF);
+                return (int)Math.Round(x + (y - x) * t);
+            };
+            return (uint)((ch(16) << 16) | (ch(8) << 8) | ch(0));
+        }
+
+        public static uint ParseHex(string s, uint fallback)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return fallback;
+            s = s.Trim().TrimStart('#');
+            uint v;
+            if (s.Length == 6 && uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out v)) return v;
+            return fallback;
+        }
+
+        public static string Hex(uint rgb) { return "#" + (rgb & 0xFFFFFF).ToString("X6"); }
         public static readonly Color Ink = C(0x060509);
         public static readonly Color Panel = C(0x0E0D14);
         public static readonly Color Text = C(0xFFFFFF);
@@ -65,7 +111,7 @@ namespace Prisma
 
         static ResourceDictionary Styles()
         {
-            const string xaml = @"
+            string xaml = @"
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
   <Style TargetType='ScrollBar'>
     <Setter Property='Width' Value='8'/>
@@ -117,7 +163,7 @@ namespace Prisma
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property='IsHighlighted' Value='True'>
-              <Setter TargetName='Bd' Property='Background' Value='#7C4DFF'/>
+              <Setter TargetName='Bd' Property='Background' Value='" + Hex(AccentRgb) + @"'/>
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -148,8 +194,8 @@ namespace Prisma
     <Setter Property='Background' Value='Transparent'/>
     <Setter Property='BorderThickness' Value='0'/>
     <Setter Property='Foreground' Value='White'/>
-    <Setter Property='CaretBrush' Value='#9D6BFF'/>
-    <Setter Property='SelectionBrush' Value='#7C4DFF'/>
+    <Setter Property='CaretBrush' Value='" + Hex(AccentLightRgb) + @"'/>
+    <Setter Property='SelectionBrush' Value='" + Hex(AccentRgb) + @"'/>
     <Setter Property='Template'>
       <Setter.Value>
         <ControlTemplate TargetType='TextBox'>

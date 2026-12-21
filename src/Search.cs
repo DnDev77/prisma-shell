@@ -176,7 +176,7 @@ namespace Prisma
                 answerDot.BeginAnimation(OpacityProperty, null);
                 answerDot.Opacity = err ? 0 : 1;
                 double secs = (DateTime.Now - ask.StartedAt).TotalSeconds;
-                answerStatus.Text = err ? "não deu certo" : "Claude · " + secs.ToString("0.0", new CultureInfo("pt-BR")) + " s";
+                answerStatus.Text = err ? "não deu certo" : ask.Who + " · " + secs.ToString("0.0", new CultureInfo("pt-BR")) + " s";
                 if (secs > 8) Sounds.Play(err ? "error" : "done");
             };
             footText = Ui.Text("", 11.5, Theme.WeakBrush, FontWeights.Medium);
@@ -245,7 +245,7 @@ namespace Prisma
             w.backdrop.Source = Glass.Snapshot((int)((left + M) * s), (int)((top + M) * s), (int)(PW * s), (int)(PH * s));
             if (image)
             {
-                w.imageChip.Background = Theme.B(0x7C4DFF, 120);
+                w.imageChip.Background = Theme.B(Theme.AccentRgb, 120);
                 w.imageChip.Visibility = Visibility.Visible;
                 w.mag.Visibility = Visibility.Collapsed;
             }
@@ -305,7 +305,7 @@ namespace Prisma
             if (answering || askImage != null)
             {
                 if (e.Key == Key.Escape) { e.Handled = true; if (box.Text.Length > 0) box.Text = ""; else if (answering && askImage == null) ExitAnswer(); else Dismiss(); return; }
-                if (e.Key == Key.Enter && ctrl) { e.Handled = true; string q = lastQuestion.Length > 0 ? lastQuestion : box.Text; Dismiss(); Agents.NewSession("claude", q); return; }
+                if (e.Key == Key.Enter && ctrl) { e.Handled = true; string q = lastQuestion.Length > 0 ? lastQuestion : box.Text; Dismiss(); Agents.NewSession(Assistants.SessionTool, q); return; }
                 if (e.Key == Key.Enter) { e.Handled = true; Ask(box.Text); return; }
                 if (ctrl && e.Key == Key.C && box.SelectionLength == 0 && answerText.Length > 0) { e.Handled = true; try { Clipboard.SetText(answerText); answerStatus.Text = "resposta copiada"; } catch { } return; }
                 if (answering && e.Key == Key.Down) { e.Handled = true; answerScroll.LineDown(); answerScroll.LineDown(); return; }
@@ -343,9 +343,9 @@ namespace Prisma
 
         public static void AskScreen()
         {
-            if (!AskSession.Available)
+            if (Assistants.ForImage() == null)
             {
-                if (Island.Instance != null) Island.Instance.ShowToast("Claude Code não encontrado", "Instale pelo Prisma Hub para perguntar sobre a tela", "\uE946", false, 5, 440);
+                if (Island.Instance != null) Island.Instance.ShowToast("Nenhuma IA enxerga a tela", "Instale o Claude Code pelo Prisma Hub", "\uE946", false, 5, 440);
                 return;
             }
             string file = AskSession.CaptureForeground();
@@ -378,7 +378,7 @@ namespace Prisma
                 bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.DecodePixelWidth = 120; bi.UriSource = new Uri(file); bi.EndInit(); bi.Freeze();
                 imageChip.Background = new ImageBrush(bi) { Stretch = Stretch.UniformToFill };
             }
-            catch { imageChip.Background = Theme.B(0x7C4DFF, 90); }
+            catch { imageChip.Background = Theme.B(Theme.AccentRgb, 90); }
             imageChip.Visibility = Visibility.Visible;
             mag.Visibility = Visibility.Collapsed;
             hint.Text = "Pergunte sobre esta tela…";
@@ -398,7 +398,7 @@ namespace Prisma
             answerWrap.Visibility = Visibility.Visible;
             divider.Visibility = Visibility.Visible;
             footer.Visibility = Visibility.Visible;
-            footText.Text = "↵ perguntar de novo      Ctrl+↵ continuar no Claude Code      Ctrl+C copiar      Esc voltar";
+            footText.Text = "↵ perguntar de novo      Ctrl+↵ continuar no " + Assistants.SessionName + "      Ctrl+C copiar      Esc voltar";
             hint.Text = "Pergunte mais alguma coisa…";
         }
 
@@ -414,9 +414,9 @@ namespace Prisma
             string q = (raw ?? "").Trim();
             if (q.Length == 0 && askImage != null) q = "O que tem nesta tela? Explique de forma resumida e diga o que eu posso fazer.";
             if (q.Length == 0) return;
-            if (!AskSession.Available)
+            if (!AskSession.Available && askImage == null)
             {
-                string url = "https://claude.ai/new?q=" + Uri.EscapeDataString(q);
+                string url = Assistants.WebUrl(q);
                 Dismiss();
                 AppIndex.Open(url, null);
                 return;
@@ -456,7 +456,7 @@ namespace Prisma
                 var row = rows.Children[k] as Border;
                 if (row == null) continue;
                 bool on = k == sel;
-                row.Background = on ? Theme.B(0x7C4DFF, 70) : Brushes.Transparent;
+                row.Background = on ? Theme.B(Theme.AccentRgb, 70) : Brushes.Transparent;
                 row.BorderBrush = on ? SelRim : Brushes.Transparent;
             }
             var r = results[sel];
@@ -713,13 +713,14 @@ namespace Prisma
             var ordered = list.OrderByDescending(r => r.Score).Take(6).ToList();
             if (query.Length >= 3 && !list.Any(r => r.Badge == "Calculadora"))
             {
-                string ai = Config.S.Assistant == "chatgpt" ? "ChatGPT" : "Claude";
-                string aiUrl = (Config.S.Assistant == "chatgpt" ? "https://chatgpt.com/?q=" : "https://claude.ai/new?q=") + Uri.EscapeDataString(query);
+                string ai = Assistants.Current.Name;
+                string aiUrl = Assistants.WebUrl(query);
                 string prompt = query;
-                if (Config.S.Assistant != "chatgpt" && AskSession.Available)
-                    ordered.Add(new SearchResult { Title = "Perguntar ao Claude: “" + query + "”", Subtitle = "Resposta aqui mesmo · Ctrl+↵ abre no Claude Code", Badge = "IA", Glyph = "\uE8BD", Stay = true, Run = delegate { SearchWindow.AskInline(prompt); }, AltRun = delegate { Agents.NewSession("claude", prompt); }, AltHint = "Claude Code" });
+                string tool = Assistants.SessionTool, toolName = Assistants.SessionName;
+                if (AskSession.Available)
+                    ordered.Add(new SearchResult { Title = "Perguntar ao " + ai + ": “" + query + "”", Subtitle = "Resposta aqui mesmo · Ctrl+↵ abre no " + toolName, Badge = "IA", Glyph = "\uE8BD", Stay = true, Run = delegate { SearchWindow.AskInline(prompt); }, AltRun = delegate { Agents.NewSession(tool, prompt); }, AltHint = toolName });
                 else
-                    ordered.Add(new SearchResult { Title = "Perguntar ao " + ai + ": “" + query + "”", Subtitle = "Ctrl+↵ manda pro Claude Code no projeto atual", Badge = "IA", Glyph = "\uE8BD", Run = delegate { AppIndex.Open(aiUrl, null); }, AltRun = delegate { Agents.NewSession("claude", prompt); }, AltHint = "Claude Code" });
+                    ordered.Add(new SearchResult { Title = "Perguntar ao " + ai + ": “" + query + "”", Subtitle = "Ctrl+↵ manda pro " + toolName + " no projeto atual", Badge = "IA", Glyph = "\uE8BD", Run = delegate { AppIndex.Open(aiUrl, null); }, AltRun = delegate { Agents.NewSession(tool, prompt); }, AltHint = toolName });
             }
             string webTerm = query;
             ordered.Add(new SearchResult { Title = "Pesquisar “" + query + "” na web", Subtitle = "Google", Badge = "Web", Glyph = "\uE774", Run = delegate { AppIndex.Open("https://www.google.com/search?q=" + Uri.EscapeDataString(webTerm), null); } });
@@ -766,7 +767,7 @@ namespace Prisma
                 var proj = p;
                 list.Add(new SearchResult { Title = p.Name, Subtitle = p.Path, Badge = "Projeto · " + p.Kind, Glyph = KindGlyph(p.Kind), Run = delegate { AppIndex.OpenProject(proj); }, AltRun = delegate { AppIndex.Terminal(proj.Path, null); }, AltHint = "Terminal aqui" });
             }
-            list.Add(new SearchResult { Title = "Dica: digite uma pergunta e o Claude responde aqui", Subtitle = "Win+Shift+A pergunta sobre a tela · > comando · :3000 · kill node · 2^10*3", Badge = "Prisma", Glyph = "\uE82F", Run = null });
+            list.Add(new SearchResult { Title = "Dica: digite uma pergunta e o " + Assistants.Current.Name + " responde aqui", Subtitle = "Win+Shift+A pergunta sobre a tela · > comando · :3000 · kill node · 2^10*3", Badge = "Prisma", Glyph = "\uE82F", Run = null });
             return list;
         }
 

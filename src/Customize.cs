@@ -126,10 +126,13 @@ namespace Prisma
             AppIndex.Ready += delegate { if (IsVisible) Render(); };
         }
 
-        public static FrameworkElement SnapContent(string cat)
+        public static FrameworkElement SnapContent(string cat) { return SnapContent(cat, null); }
+
+        public static FrameworkElement SnapContent(string cat, string query)
         {
             var w = new CustomizeWindow();
             w.category = cat;
+            if (query != null) w.search.Text = query;
             RECT work;
             RECT mon = Native.PrimaryMonitor(out work);
             double s = App.Scale;
@@ -332,6 +335,7 @@ namespace Prisma
             var d = DockWindow.Instance;
             return new List<SRow>
             {
+                new SRow("Aparência", "\uE790", "Cor de destaque", "Uma cor só, em todo o shell", "Aplica na hora: o shell reinicia em um segundo e os papéis de parede do Prisma são refeitos na nova cor. Aceita qualquer cor em hexadecimal, como FF6A3D.", () => AccentPicker()),
                 new SRow("Dock", "\uE8A3", "Ampliação", "Ícones crescem sob o cursor", null, () => Ui.Toggle(Config.S.Magnify, v => { Config.S.Magnify = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
                 new SRow("Dock", "\uE73F", "Ocultar automaticamente", "Aparece ao encostar na borda", null, () => Ui.Toggle(Config.S.AutoHide, v => { Config.S.AutoHide = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
                 new SRow("Dock", "\uE740", "Janelas param acima do Dock", "Desligado, o Dock flutua sobre as janelas", null, () => Ui.Toggle(Config.S.ReserveDockSpace, v => { Config.S.ReserveDockSpace = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
@@ -344,16 +348,20 @@ namespace Prisma
                 new SRow("Ilha e busca", "\uE737", "Alt+Tab com visão geral", "Miniaturas ao vivo das janelas", "Segure Alt e aperte Tab para navegar; solte para trocar. Win+Tab abre a mesma visão. Digite para filtrar, Ctrl+W fecha a janela selecionada.", () => Ui.Toggle(Config.S.AltTab, v => { Config.S.AltTab = v; Config.Save(); })),
                 new SRow("Ilha e busca", "\uE77F", "Histórico de cópias", "Últimos 30 textos, na Ilha", "Fica só na memória e some ao reiniciar. Senhas copiadas de gerenciadores são ignoradas. Clique com o botão direito num item para fixar como trecho.", () => Ui.Toggle(Config.S.ClipHistory, v => { Config.S.ClipHistory = v; if (!v) ClipHistory.Clear(); Config.Save(); })),
 
-                new SRow("IA", "\uE99A", "Claude Code e Codex na Ilha", "Status, permissões e conclusões", "Instala hooks no Claude Code e o notify do Codex. Os arquivos originais ficam com backup (.prisma-backup).", () => Ui.Toggle(Config.S.AgentHooks, v => { Config.S.AgentHooks = v; Config.Save(); Agents.Integrate(v); })),
+                new SRow("IA", "\uE99A", "Agentes na Ilha", "Claude Code, Codex, Gemini e outros", "Instala hooks no Claude Code e o notify do Codex para mostrar tarefas, permissões e conclusões. Gemini CLI, Copilot CLI, Qwen Code, OpenCode, Cursor Agent e Aider aparecem quando estão rodando. Os arquivos originais ficam com backup (.prisma-backup).", () => Ui.Toggle(Config.S.AgentHooks, v => { Config.S.AgentHooks = v; Config.Save(); Agents.Integrate(v); })),
                 new SRow("IA", "\uE756", "Aviso de comandos longos", "Build e testes avisam ao terminar", "Comandos do PowerShell com mais de 10 s avisam na Ilha, com o tempo e o código de saída. Adiciona uma linha ao seu perfil do PowerShell; desligar remove a linha.", () => Ui.Toggle(Config.S.CommandNotify, v => { Config.S.CommandNotify = v; Config.Save(); ShellHooks.Install(v); })),
-                new SRow("IA", "\uE8BD", "Resposta na busca", "Claude responde dentro da busca", "Rápida usa o Haiku: responde em poucos segundos. Completa usa o modelo padrão do seu Claude Code.", () => Seg(new[] { new[] { "Rápida", "haiku" }, new[] { "Completa", "" } }, Config.S.AskModel ?? "", v => { Config.S.AskModel = v; Config.Save(); })),
-                new SRow("IA", "\uE8F2", "Assistente", "Para onde vão as perguntas", null, () => Seg(new[] { new[] { "Claude", "claude" }, new[] { "ChatGPT", "chatgpt" } }, Config.S.Assistant ?? "claude", v => { Config.S.Assistant = v; Config.Save(); })),
+                new SRow("IA", "\uE8BD", "Velocidade do Claude", "Quando o Claude responde na busca", "Rápida usa o Haiku: responde em poucos segundos. Completa usa o modelo padrão do seu Claude Code.", () => Seg(new[] { new[] { "Rápida", "haiku" }, new[] { "Completa", "" } }, Config.S.AskModel ?? "", v => { Config.S.AskModel = v; Config.Save(); })),
+                new SRow("IA", "\uE8F2", "Assistente", AssistantSub(), "Com a CLI instalada, a resposta aparece dentro da busca e da Home. Sem ela, a pergunta abre no navegador. Esmaecidos ainda não estão instalados; instale pelo Prisma Hub.", () => AssistantPicker()),
+                new SRow("IA", "\uE950", "Modelo do Ollama", "Quando o assistente é o Ollama", "Qualquer modelo baixado com ollama pull, como llama3.2, qwen2.5 ou gemma3.", () => Field(Config.S.OllamaModel ?? "llama3.2", "llama3.2", v => { v = v.Trim(); if (v.Length > 0) { Config.S.OllamaModel = v; Config.Save(); } })),
 
                 new SRow("Área de trabalho", "\uE80F", "Tela Hoje", "Ao chegar na área de trabalho", null, () => Ui.Toggle(Config.S.Greeting, v => { Config.S.Greeting = v; Config.Save(); })),
                 new SRow("Área de trabalho", "\uEA8F", "Notificações do Prisma", "Avisos em vidro, no lugar dos do Windows", null, () => Ui.Toggle(Config.S.PrismaNotify, v => { Config.S.PrismaNotify = v; Config.Save(); Notify.Apply(); })),
                 new SRow("Área de trabalho", "\uE767", "Sons da interface", "Discretos, mudos no Modo Jogo", null, () => Ui.Toggle(Config.S.UiSounds, v => { Config.S.UiSounds = v; Config.Save(); if (v) Sounds.Play("notice"); })),
                 new SRow("Área de trabalho", "\uE9D9", "Painel de jogo", "GPU, CPU e memória durante o jogo", "Aparece no topo em jogos em tela cheia sem borda. Em tela cheia exclusiva o Windows não deixa nada por cima.", () => Ui.Toggle(Config.S.GameHud, v => { Config.S.GameHud = v; Config.Save(); })),
 
+                new SRow("Widgets", "\uE753", "Cidade do clima", "Widget Clima, no Dock e na Home", "Previsão do Open-Meteo, sem conta e sem chave. Só o nome da cidade sai do seu PC.", () => Field(Config.S.WeatherCity ?? "", "ex.: São Paulo", v => { v = v.Trim(); if (v == (Config.S.WeatherCity ?? "")) return; Config.S.WeatherCity = v; Config.Save(); Weather.Refresh(true); })),
+                new SRow("Widgets", "\uE916", "Contagem regressiva", "Nome do evento", null, () => Field(Config.S.CountdownLabel ?? "", "ex.: Lançamento", v => { Config.S.CountdownLabel = v.Trim(); Config.Save(); if (DockWindow.Instance != null) DockWindow.Instance.TickWidgets(); })),
+                new SRow("Widgets", "\uE787", "Data da contagem", "Dia e, se quiser, a hora", "Formatos aceitos: 25/12/2026, 25/12/2026 18:00 ou 25/12 (o próximo 25 de dezembro).", () => Field(Config.S.CountdownDate ?? "", "dd/mm/aaaa hh:mm", v => { Config.S.CountdownDate = v.Trim(); Config.Save(); if (DockWindow.Instance != null) DockWindow.Instance.TickWidgets(); })),
                 new SRow("Você", "\uE77B", "Seu nome", "Usado na saudação", null, () => Field(Config.S.DisplayName ?? "", "como prefere ser chamado", v => { Config.S.DisplayName = v.Trim(); Config.Save(); })),
                 new SRow("Você", "\uE774", "Usuário do GitHub", "Contribuições e sequência", null, () => Field(Config.S.GitHubUser ?? "", "seu-usuario", v => { Config.S.GitHubUser = v.Trim().TrimStart('@'); Config.Save(); GitHub.Refresh(true); })),
             };
@@ -390,8 +398,8 @@ namespace Prisma
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
             g.ColumnDefinitions.Add(new ColumnDefinition());
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var tile = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(10), Background = Theme.B(0x7C4DFF, 46), BorderBrush = Theme.B(0x9D6BFF, 60), BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 13, 0, 0) };
-            tile.Child = Ui.Glyph(r.Glyph, 15, Theme.B(0xC9B8FF, 255));
+            var tile = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(10), Background = Theme.B(Theme.AccentRgb, 46), BorderBrush = Theme.B(Theme.AccentLightRgb, 60), BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 13, 0, 0) };
+            tile.Child = Ui.Glyph(r.Glyph, 15, Theme.B(Theme.Mix(Theme.AccentRgb, 0xFFFFFF, 0.6), 255));
             g.Children.Add(tile);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 11, 16, 11) };
             text.Children.Add(Ui.Text(r.Title, 14.5, Theme.TextBrush, FontWeights.SemiBold));
@@ -427,6 +435,64 @@ namespace Prisma
             Grid.SetColumn(ctl, 2);
             g.Children.Add(ctl);
             return g;
+        }
+
+        FrameworkElement AccentPicker()
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            uint cur = Theme.AccentRgb;
+            foreach (var p in Theme.AccentPresets)
+            {
+                uint rgb = Theme.ParseHex(p[1], Theme.DefaultAccent);
+                bool on = rgb == cur;
+                var dot = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Background = Theme.B(Theme.C(rgb)), BorderBrush = on ? Theme.TextBrush : Theme.B(0xFFFFFF, 34), BorderThickness = new Thickness(on ? 2 : 1), Margin = new Thickness(0, 0, 6, 0), Cursor = Cursors.Hand, ToolTip = p[0], VerticalAlignment = VerticalAlignment.Center };
+                string hex = p[1];
+                dot.MouseLeftButtonUp += delegate { ApplyAccent(hex); };
+                row.Children.Add(dot);
+            }
+            var box = Field(Theme.Hex(cur).TrimStart('#'), "hex", v => ApplyAccent(v));
+            box.Width = 82;
+            box.Margin = new Thickness(4, 0, 0, 0);
+            box.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(box);
+            return row;
+        }
+
+        static string AssistantSub()
+        {
+            var a = Assistants.Current;
+            if (a.Tool == null && a.Id != "ollama") return a.Note;
+            return Assistants.CanInline(a) ? a.Note : a.Name + " não instalado, abre no navegador";
+        }
+
+        // Chips em duas linhas: CLIs instaladas em destaque, as que faltam esmaecidas.
+        FrameworkElement AssistantPicker()
+        {
+            var wrap = new WrapPanel { Width = 300, HorizontalAlignment = HorizontalAlignment.Right };
+            string cur = Assistants.Current.Id;
+            foreach (var a in Assistants.All)
+            {
+                string id = a.Id;
+                bool on = cur == id;
+                bool ready = a.Web != null && a.Tool == null ? true : Assistants.CanInline(a);
+                var label = Ui.Text(a.Name, 12, on ? Theme.TextBrush : Theme.SubBrush, FontWeights.SemiBold);
+                var b = Ui.Button(Ui.M(label, 10, 4, 10, 5), 9, on ? Theme.AccentBrush : Theme.B(0xFFFFFF, 14), on ? Theme.AccentBrush : Theme.B(0xFFFFFF, 30),
+                    delegate { Config.S.Assistant = id; Config.Save(); Render(); });
+                b.Margin = new Thickness(0, 0, 5, 5);
+                b.Opacity = ready || on ? 1 : 0.5;
+                b.ToolTip = a.Note + (ready ? "" : " (não instalado)");
+                wrap.Children.Add(b);
+            }
+            return wrap;
+        }
+
+        static void ApplyAccent(string hex)
+        {
+            uint rgb = Theme.ParseHex(hex, 0xFFFFFFFF);
+            if (rgb == 0xFFFFFFFF || rgb == Theme.AccentRgb) return;
+            Config.S.AccentColor = rgb.ToString("X6");
+            Config.Save();
+            App.Restart("--customize");
         }
 
         FrameworkElement Seg(string[][] opts, string current, Action<string> set)

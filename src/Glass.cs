@@ -36,6 +36,28 @@ namespace Prisma
             catch (Exception ex) { Log.Write("snapshot: " + ex.Message); return null; }
         }
 
+        // Imagem de arquivo cobrindo w x h (como "Preencher"), já desfocada. Usada nas capturas públicas.
+        public static BitmapSource FromFile(string path, int w, int h)
+        {
+            try
+            {
+                if (path == null || !File.Exists(path) || w < 4 || h < 4) return null;
+                using (var img = Image.FromFile(path))
+                using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    double sc = Math.Max((double)w / img.Width, (double)h / img.Height);
+                    int dw = (int)Math.Ceiling(img.Width * sc), dh = (int)Math.Ceiling(img.Height * sc);
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.InterpolationMode = D2.InterpolationMode.HighQualityBilinear;
+                        g.DrawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+                    }
+                    return Process(bmp, 10, 1.45);
+                }
+            }
+            catch (Exception ex) { Log.Write("fundo: " + ex.Message); return null; }
+        }
+
         public static string WallpaperPath()
         {
             var sb = new StringBuilder(520);

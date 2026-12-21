@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -53,6 +54,14 @@ namespace Prisma
             Agents.Sessions.Add(new AgentSession { Id = "a", Source = "claude", Cwd = @"D:\projects\orbit-api", State = "working", Detail = "Refatorando o módulo de autenticação e rodando os testes" });
             Agents.Sessions.Add(new AgentSession { Id = "b", Source = "codex", Cwd = @"D:\projects\game-jam", State = "done", Detail = "Adicionei o sistema de inventário e os testes passaram" });
             Agents.ClaudeProcs = 1; Agents.CodexProcs = 1;
+            AiTools.Get("claude").Running = 1; AiTools.Get("codex").Running = 1; AiTools.Get("gemini").Running = 1;
+            Config.S.HomeWidgets = new List<string> { "weather", "world", "countdown", "agents", "system" };
+            Config.S.HomeStats = true;
+            Config.S.WeatherCity = "Lisboa";
+            Weather.Temp = 19; Weather.Code = 2; Weather.Day = true; Weather.Place = "Lisboa";
+            Config.S.WorldClocks = new List<string> { "Nova York|Eastern Standard Time", "Tóquio|Tokyo Standard Time" };
+            Config.S.CountdownLabel = "Lançamento";
+            Config.S.CountdownDate = DateTime.Today.AddDays(12).ToString("dd/MM/yyyy");
             Usage.HasClaude = Usage.HasCodex = true;
             Usage.ClaudeToday = 2480000; Usage.Claude5h = 910000; Usage.ClaudeMessagesToday = 143;
             Usage.CodexPrimary = 37; Usage.CodexPrimaryWindow = 300; Usage.CodexSecondary = 12; Usage.CodexSecondaryWindow = 10080; Usage.CodexToday = 640000;
@@ -84,8 +93,9 @@ namespace Prisma
             Save(new Island().SnapToast(req), 780, 120, Path.Combine(dir, "island-permission.png"));
             Save(CustomizeWindow.SnapContent("Todos"), 1152, 732, Path.Combine(dir, "customize.png"));
             Save(CustomizeWindow.SnapContent("Ajustes"), 1152, 732, Path.Combine(dir, "customize-settings.png"));
+            Save(CustomizeWindow.SnapContent("Ajustes", "claude"), 1152, 732, Path.Combine(dir, "customize-ai.png"));
             Save(CustomizeWindow.SnapContent("Papel de parede"), 1152, 732, Path.Combine(dir, "customize-wallpaper.png"));
-            Save(HomeWindow.SnapContent(), 1160, 680, Path.Combine(dir, "home.png"));
+            Save(HomeWindow.SnapContent(true, 1600, 900), 1600, 900, Path.Combine(dir, "home.png"));
             Save(SearchWindow.SnapAnswer("por que meu endpoint dá erro de await?", SampleMd, false), 800, 600, Path.Combine(dir, "search-answer.png"));
             Save(SearchWindow.SnapAnswer("O que tem nesta tela?", "Você está no **VS Code** com o arquivo `auth.ts` aberto e **3 erros** no painel de problemas.\n\n- O import de `jsonwebtoken` não foi encontrado\n- Rode `npm i jsonwebtoken @types/jsonwebtoken`", true), 800, 600, Path.Combine(dir, "search-screen.png"));
             Save(SearchWindow.SnapContent("modo"), 800, 600, Path.Combine(dir, "search-modo.png"));

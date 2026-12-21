@@ -6,7 +6,8 @@
 
 <p align="center">
   Um shell novo para o Windows 10, feito para quem programa e joga.<br>
-  Dock, busca no centro da tela, ilha com IA e um visual escuro de vidro.
+  Dock, busca no centro da tela, ilha com IA e um visual escuro de vidro,<br>
+  na cor de destaque que você escolher.
 </p>
 
 <p align="center">
@@ -21,20 +22,24 @@
 
 ## O que muda
 
-**Dock.** Substitui a barra de tarefas. Apps fixados, janelas abertas, lembretes e widgets no mesmo lugar. Clique com o direito para personalizar.
+**Dock.** Substitui a barra de tarefas e flutua sobre as janelas, com desfoque real do que está atrás. Apps fixados, janelas abertas, lembretes e widgets no mesmo lugar. Clique com o direito para personalizar.
 
-**Busca no centro.** A tecla Windows abre a busca no meio da tela, não no canto. Acha apps, arquivos e configurações, faz contas, converte unidades e responde perguntas usando o Claude Code que já está no seu PC.
+**Busca no centro.** A tecla Windows abre a busca no meio da tela, não no canto. Acha apps, arquivos e configurações, faz contas, converte unidades e responde perguntas usando a IA de terminal que já está no seu PC: Claude Code, Codex, Gemini CLI, Copilot CLI, Qwen Code ou um modelo local do Ollama. Sem nenhuma delas, a pergunta abre no ChatGPT, no Claude ou no Perplexity.
 
 ![Busca](docs/screens/search-answer.png)
 
-**Ilha.** Fica no topo da tela e mostra o que o Claude Code e o Codex estão fazendo, quanto você já usou de cada um e os pedidos de permissão, com Permitir e Negar ali mesmo. Também mostra o que está tocando, o que você copiou e as notificações.
+**Ilha.** Fica no topo da tela e mostra o que o Claude Code e o Codex estão fazendo, quanto você já usou de cada um e os pedidos de permissão, com Permitir e Negar ali mesmo. Gemini CLI, Copilot CLI, Qwen Code, OpenCode, Cursor Agent e Aider aparecem quando estão rodando. Também mostra o que está tocando, o que você copiou e as notificações.
 
 ![Ilha com IA](docs/screens/island-ai.png)
 ![Pedido de permissão](docs/screens/island-permission.png)
 
-**Home.** Ao entrar na área de trabalho, uma tela de boas vindas com a data, seus números do dia e a busca.
+**Home.** Ao chegar na área de trabalho, uma Home em tela cheia com a data, seus números do dia, os widgets que você escolher e a busca. O botão Personalizar troca widgets e layout ali mesmo, sem abrir outra janela.
 
-**Widgets.** Relógio, semana, lembretes, timer de foco, contribuições do GitHub, servidores locais rodando, desempenho e nota rápida.
+**Widgets.** Relógio, semana, clima, relógio mundial, contagem regressiva, lembretes, timer de foco, agentes de IA, contribuições do GitHub, Git do projeto, tocando agora, servidores locais, desempenho, rede, disco, bateria e nota rápida. Ficam no Dock, na Home ou nos dois.
+
+**Cor de destaque.** Violeta, azul, ciano, verde, âmbar, laranja, rosa, grafite ou qualquer hexadecimal. Uma cor só, aplicada no shell inteiro e nos papéis de parede do Prisma, que são refeitos na cor nova.
+
+![Cor de destaque](docs/screens/customize-settings.png)
 
 ![Personalizar](docs/screens/customize.png)
 
@@ -55,7 +60,7 @@ E mais: wallpapers próprios (inclusive vídeo), notificações no mesmo estilo 
 | Pacote | O que faz |
 | --- | --- |
 | Prisma Shell | Dock, busca, ilha, home, widgets e Hub. Sempre instalado. |
-| Visual | Tema escuro, acento violeta, wallpaper e tela de bloqueio. Esquema de cores no Windows Terminal e no VS Code (só se você ainda não tiver um `settings.json`). |
+| Visual | Tema escuro, acento violeta no Windows, wallpaper e tela de bloqueio. Esquema de cores no Windows Terminal e no VS Code (só se você ainda não tiver um `settings.json`). |
 | Dev | Extensões e arquivos ocultos visíveis, caminhos longos, modo desenvolvedor e `RemoteSigned` no PowerShell. |
 | Jogos | Modo de jogo, prioridade de GPU para jogos, sem gravação em segundo plano, mouse sem aceleração e plano de energia de desempenho máximo (só em desktop). |
 | Privacidade e leveza | Sem telemetria, sem anúncios no Iniciar, sem Bing na busca e menos serviços e tarefas em segundo plano. |
@@ -75,11 +80,13 @@ Para ver o que seria alterado sem mudar nada:
 "Prisma Shell Setup.exe" --dry-run --headless --groups visual,dev,games,privacy --out plano.txt
 ```
 
-## Claude Code e Codex
+## Agentes de IA
 
 Para a ilha saber o que os agentes estão fazendo, o Prisma Shell adiciona ganchos no `~/.claude/settings.json` (hooks) e no `~/.codex/config.toml` (notify), além de uma linha no seu perfil do PowerShell para avisar quando um comando longo termina. Tudo isso pode ser desligado em Personalizar, Ajustes, e sai no desinstalar.
 
-Nada é enviado para servidores do Prisma. Não existe servidor do Prisma. As perguntas da busca vão para o Claude Code instalado no seu PC, com a sua conta.
+Nada é enviado para servidores do Prisma. Não existe servidor do Prisma. As perguntas da busca vão para a CLI de IA que você escolheu em Personalizar, Ajustes, Assistente, instalada no seu PC e com a sua conta. As outras CLIs (Gemini, Copilot, Qwen, OpenCode, Cursor Agent, Aider) são só detectadas pelo processo: nenhum arquivo delas é alterado. O widget Clima manda só o nome da cidade para o Open-Meteo.
+
+![Ajustes de IA](docs/screens/customize-ai.png)
 
 ## Compilar
 

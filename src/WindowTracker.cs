@@ -143,18 +143,30 @@ namespace Prisma
         }
 
         // Jogo/video em tela cheia no primeiro plano?
+        // telas do proprio Windows que cobrem o monitor mas nao sao "app em tela cheia" (Alt+Tab, Win+Tab, Iniciar, area de trabalho)
+        static readonly string[] SystemOverlays = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "ForegroundStaging", "Windows.UI.Core.CoreWindow", "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow", "LockScreenControllerProxyWindow" };
+
         public static bool FullscreenForeground()
         {
             IntPtr fg = Native.GetForegroundWindow();
             if (fg == IntPtr.Zero || Own.Contains(fg) || fg == Native.GetShellWindow()) return false;
+            // janela maximizada passa uns pixels da borda do monitor, mas nao e tela cheia: o Dock fica por cima dela
+            if (Native.IsZoomed(fg) || Native.IsIconic(fg) || !Native.IsWindowVisible(fg)) return false;
             string cls = Native.ClassName(fg);
-            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd") return false;
+            if (Array.IndexOf(SystemOverlays, cls) >= 0) return false;
+            // janela com barra de titulo e borda de redimensionar e janela comum, mesmo do tamanho da tela
+            long style = Native.GetWindowLongPtr(fg, Native.GWL_STYLE).ToInt64();
+            if ((style & 0x00C00000L) == 0x00C00000L && (style & 0x00040000L) != 0) return false;
             RECT r;
             if (!Native.GetWindowRect(fg, out r)) return false;
             IntPtr mon = Native.MonitorFromWindow(fg, Native.MONITOR_DEFAULTTONEAREST);
             var mi = new MONITORINFO();
             mi.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO));
             Native.GetMonitorInfo(mon, ref mi);
+            // so conta tela cheia no monitor onde o Dock e a Ilha ficam
+            RECT work;
+            RECT prim = Native.PrimaryMonitor(out work);
+            if (mi.rcMonitor.Left != prim.Left || mi.rcMonitor.Top != prim.Top || mi.rcMonitor.Right != prim.Right || mi.rcMonitor.Bottom != prim.Bottom) return false;
             return r.Left <= mi.rcMonitor.Left && r.Top <= mi.rcMonitor.Top && r.Right >= mi.rcMonitor.Right && r.Bottom >= mi.rcMonitor.Bottom;
         }
     }

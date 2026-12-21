@@ -60,6 +60,18 @@ namespace Prisma
         public string Mode { get; set; }           // "", dev, game
         public string PrevWallKind { get; set; }
         public string PrevWall { get; set; }
+        public string AccentColor { get; set; }    // hex RRGGBB da cor de destaque
+        public string OllamaModel { get; set; }    // modelo local quando o assistente e o Ollama
+        public bool HomeFull { get; set; }         // Home cobre a tela inteira
+        public bool HomeStats { get; set; }        // coluna de numeros na Home
+        public List<string> HomeWidgets { get; set; }
+        public string WeatherCity { get; set; }
+        public double WeatherLat { get; set; }
+        public double WeatherLon { get; set; }
+        public List<string> WorldClocks { get; set; }  // "Rótulo|TimeZoneId"
+        public string CountdownLabel { get; set; }
+        public string CountdownDate { get; set; }  // yyyy-MM-dd HH:mm
+        public string GitRepo { get; set; }        // pasta do projeto do widget Git
 
         public Settings()
         {
@@ -98,6 +110,16 @@ namespace Prisma
             AskModel = "";
             GamesInDock = true;
             Mode = "";
+            AccentColor = "7C4DFF";
+            OllamaModel = "llama3.2";
+            HomeFull = true;
+            HomeStats = true;
+            HomeWidgets = new List<string> { "weather", "agents", "system", "media" };
+            WeatherCity = "";
+            WorldClocks = new List<string> { "Lisboa|GMT Standard Time", "Nova York|Eastern Standard Time", "Tóquio|Tokyo Standard Time" };
+            CountdownLabel = "";
+            CountdownDate = "";
+            GitRepo = "";
         }
     }
 
@@ -126,6 +148,9 @@ namespace Prisma
                         if (s.AutoPinSeen == null) s.AutoPinSeen = new List<string>();
                         if (s.MutedBanners == null) s.MutedBanners = new List<string>();
                         if (s.Snippets == null) s.Snippets = new List<string>();
+                        if (s.HomeWidgets == null) s.HomeWidgets = new Settings().HomeWidgets;
+                        if (s.WorldClocks == null) s.WorldClocks = new Settings().WorldClocks;
+                        if (string.IsNullOrEmpty(s.OllamaModel)) s.OllamaModel = "llama3.2";
                         if (s.IconSize < 36 || s.IconSize > 72) s.IconSize = 52;
                         S = s;
                     }
