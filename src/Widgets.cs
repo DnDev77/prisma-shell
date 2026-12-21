@@ -67,11 +67,12 @@ namespace Prisma
                 case "world": return new WorldClockWidget(h);
                 case "countdown": return new CountdownWidget(h);
                 case "git": return new GitWidget(h);
+                case "volume": return new VolumeWidget(h);
             }
             return null;
         }
 
-        public static readonly string[] All = { "clock", "week", "weather", "world", "countdown", "reminder", "timer", "agents", "github", "git", "media", "dev", "system", "network", "disk", "battery", "notes" };
+        public static readonly string[] All = { "clock", "week", "weather", "world", "countdown", "reminder", "timer", "agents", "github", "git", "media", "volume", "dev", "system", "network", "disk", "battery", "notes" };
 
         public static string Title(string id)
         {
@@ -94,6 +95,7 @@ namespace Prisma
                 case "world": return "Relógio mundial";
                 case "countdown": return "Contagem regressiva";
                 case "git": return "Git do projeto";
+                case "volume": return "Volume";
             }
             return id;
         }
@@ -119,6 +121,7 @@ namespace Prisma
                 case "world": return "\uE909";
                 case "countdown": return "\uE916";
                 case "git": return "\uE943";
+                case "volume": return "\uE767";
             }
             return "\uE71D";
         }

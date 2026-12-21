@@ -23,7 +23,7 @@ namespace Prisma
 
     public class Settings
     {
-        public const int CurrentVersion = 2;
+        public const int CurrentVersion = 3;
         public List<PinItem> Pins { get; set; }
         public List<string> Widgets { get; set; }
         public List<Reminder> Reminders { get; set; }
@@ -78,7 +78,7 @@ namespace Prisma
         public Settings()
         {
             Pins = new List<PinItem>();
-            Widgets = new List<string> { "clock", "week", "reminder", "agents", "dev", "media" };
+            Widgets = new List<string> { "clock", "week", "reminder", "agents", "dev", "media", "volume" };
             Reminders = new List<Reminder>
             {
                 new Reminder { Label = "Beber água", Emoji = "💧", Minutes = 30, Enabled = true },
@@ -147,7 +147,18 @@ namespace Prisma
                     {
                         // arquivo antigo (sem versao): antes o Dock flutuava sobre as janelas e cobria o fim dos apps maximizados
                         if (!raw.Contains("\"SettingsVersion\"")) s.SettingsVersion = 1;
-                        if (s.SettingsVersion < 2) { s.ReserveDockSpace = true; s.SettingsVersion = Settings.CurrentVersion; Save(s); }
+                        if (s.SettingsVersion < Settings.CurrentVersion)
+                        {
+                            if (s.SettingsVersion < 2) s.ReserveDockSpace = true;
+                            // v3: mixer de volume no Dock, logo depois de "Tocando agora"
+                            if (s.SettingsVersion < 3 && s.Widgets != null && !s.Widgets.Contains("volume"))
+                            {
+                                int at = s.Widgets.IndexOf("media");
+                                s.Widgets.Insert(at >= 0 ? at + 1 : s.Widgets.Count, "volume");
+                            }
+                            s.SettingsVersion = Settings.CurrentVersion;
+                            Save(s);
+                        }
                         if (s.Pins == null) s.Pins = new List<PinItem>();
                         if (s.Widgets == null) s.Widgets = new Settings().Widgets;
                         if (s.Reminders == null || s.Reminders.Count == 0) s.Reminders = new Settings().Reminders;
