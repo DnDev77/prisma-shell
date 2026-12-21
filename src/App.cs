@@ -51,6 +51,12 @@ namespace Prisma
                 try { Snap.Run(dir); } catch (Exception ex) { Log.Write("render-ui: " + ex); return 1; }
                 return 0;
             }
+            if (Has("--test-glass"))
+            {
+                string dir = args.SkipWhile(a => a != "--test-glass").Skip(1).FirstOrDefault() ?? "glass";
+                Log.Write("test-glass: " + Backdrop.SelfTest(dir));
+                return 0;
+            }
             if (Has("--test-notify")) { Config.Load(); Log.Write("test-notify: " + Notify.SelfTest()); return 0; }
             if (Has("--exit")) { Signal("PrismaShell.Quit"); return 0; }
             if (Has("--unintegrate"))

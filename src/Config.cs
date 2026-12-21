@@ -32,6 +32,7 @@ namespace Prisma
         public int IconSize { get; set; }
         public bool Magnify { get; set; }
         public bool AutoHide { get; set; }
+        public bool ReserveDockSpace { get; set; }   // janelas maximizadas param acima do Dock (padrao: o Dock flutua por cima)
         public bool Island { get; set; }
         public bool WinKeySearch { get; set; }
         public bool ShowRunning { get; set; }

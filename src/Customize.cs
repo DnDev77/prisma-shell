@@ -334,6 +334,7 @@ namespace Prisma
             {
                 new SRow("Dock", "\uE8A3", "Ampliação", "Ícones crescem sob o cursor", null, () => Ui.Toggle(Config.S.Magnify, v => { Config.S.Magnify = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
                 new SRow("Dock", "\uE73F", "Ocultar automaticamente", "Aparece ao encostar na borda", null, () => Ui.Toggle(Config.S.AutoHide, v => { Config.S.AutoHide = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
+                new SRow("Dock", "\uE740", "Janelas param acima do Dock", "Desligado, o Dock flutua sobre as janelas", null, () => Ui.Toggle(Config.S.ReserveDockSpace, v => { Config.S.ReserveDockSpace = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
                 new SRow("Dock", "\uE7C4", "Apps abertos", "Mostra apps não fixados", null, () => Ui.Toggle(Config.S.ShowRunning, v => { Config.S.ShowRunning = v; Config.Save(); if (d != null) d.Rebuild(); Render(); })),
                 new SRow("Dock", "\uE7FC", "Jogos no Dock", "Atalho para a biblioteca", null, () => Ui.Toggle(Config.S.GamesInDock, v => { Config.S.GamesInDock = v; Config.Save(); if (d != null) d.Rebuild(); Render(); })),
                 new SRow("Dock", "\uE740", "Tamanho dos ícones", "Pequeno, médio ou grande", null, () => Seg(new[] { new[] { "P", "44" }, new[] { "M", "52" }, new[] { "G", "62" } }, Config.S.IconSize.ToString(), v => { Config.S.IconSize = int.Parse(v); Config.Save(); if (d != null) d.Configure(); })),

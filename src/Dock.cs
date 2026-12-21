@@ -54,6 +54,10 @@ namespace Prisma
         DockItem launcher, trash;
         IntPtr hwnd;
         AppBar appBar;
+        Backdrop backdrop;
+        bool realGlass, sliding;
+        readonly Canvas shadowHost = new Canvas();
+        double pillRadius;
         bool animating, hovering, hiddenForFullscreen, autoHidden;
         DateTime lastFrame;
         double pillX, pillY, pillW;
@@ -103,7 +107,10 @@ namespace Prisma
             label.IsHitTestVisible = false;
 
             root.RenderTransform = slide;
-            root.Children.Add(shadow);
+            // a sombra fica num recorte que exclui o miolo da pilula: assim o vidro real nao escurece
+            shadowHost.IsHitTestVisible = false;
+            shadowHost.Children.Add(shadow);
+            root.Children.Add(shadowHost);
             root.Children.Add(glass);
             root.Children.Add(tint);
             root.Children.Add(grain);
@@ -135,6 +142,16 @@ namespace Prisma
             src.AddHook(WndProc);
             appBar = new AppBar(hwnd);
             appBar.FullscreenChanged += delegate(bool fs) { CheckFullscreen(); };
+            // vidro de verdade: desfoca o que estiver atras do Dock (pagina, app ou desktop)
+            try
+            {
+                backdrop = new Backdrop();
+                backdrop.Show();
+                realGlass = backdrop.Ok;
+                if (!realGlass) { backdrop.Close(); backdrop = null; }
+            }
+            catch (Exception ex) { Log.Write("dock vidro: " + ex.Message); backdrop = null; realGlass = false; }
+            IsVisibleChanged += delegate { SyncBackdrop(); };
             Configure();
             tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             tick.Tick += delegate { OnTick(); };
@@ -191,7 +208,8 @@ namespace Prisma
             Width = WinW;
             Height = WinH;
             root.Width = WinW; root.Height = WinH;
-            if (App.TakeOver && !Config.S.AutoHide) appBar.Reserve((int)Math.Ceiling((PillH + BottomMargin + 4) * scale));
+            // por padrao o Dock flutua sobre as janelas (como no macOS); reservar a faixa e opcional
+            if (App.TakeOver && !Config.S.AutoHide && Config.S.ReserveDockSpace) appBar.Reserve((int)Math.Ceiling((PillH + BottomMargin + 4) * scale));
             else if (appBar != null) appBar.Remove();
         }
 
@@ -220,6 +238,14 @@ namespace Prisma
 
         public void RefreshGlass()
         {
+            if (realGlass)
+            {
+                glass.Source = null;
+                glass.Visibility = Visibility.Collapsed;
+                tint.Background = Theme.B(0x0E0D14, 168);
+                Layout();
+                return;
+            }
             var img = Glass.Wallpaper(monitor.Width, monitor.Height);
             glass.Source = img;
             glass.Width = monitor.Width / scale;
@@ -472,6 +498,12 @@ namespace Prisma
             inner.CornerRadius = new CornerRadius(Math.Max(0, radius - 1));
             var clipRect = new Rect(pillX, pillY - Canvas.GetTop(glass), pillW, PillH);
             glass.Clip = new RectangleGeometry(clipRect, radius, radius);
+            pillRadius = radius;
+            shadowHost.Width = WinW; shadowHost.Height = WinH;
+            shadowHost.Clip = new CombinedGeometry(GeometryCombineMode.Exclude,
+                new RectangleGeometry(new Rect(-80, -80, WinW + 160, WinH + 160)),
+                new RectangleGeometry(new Rect(pillX, pillY, pillW, PillH), radius, radius));
+            SyncBackdrop();
 
             foreach (var it in list)
             {
@@ -800,6 +832,7 @@ namespace Prisma
                 bool layoutNeeded = list.Any(i => i.Kind == ItemKind.Widget && (i.Widget.Wanted != (i.Visual.Visibility == Visibility.Visible)));
                 if (layoutNeeded) Layout();
             }
+            SyncBackdrop(); // mantem o desfoque logo abaixo do Dock na ordem das janelas
         }
 
         void UpdateTrash(bool force)
@@ -827,7 +860,7 @@ namespace Prisma
         {
             if (!Config.S.AutoHide || hiddenForFullscreen)
             {
-                if (autoHidden) { autoHidden = false; slide.BeginAnimation(TranslateTransform.YProperty, Ui.Anim(0, 220, Ui.EaseOut)); }
+                if (autoHidden) { autoHidden = false; SlideTo(Ui.Anim(0, 220, Ui.EaseOut)); }
                 return;
             }
             POINT p;
@@ -837,7 +870,7 @@ namespace Prisma
             if (autoHidden && atEdge)
             {
                 autoHidden = false;
-                slide.BeginAnimation(TranslateTransform.YProperty, Ui.Anim(0, 260, Ui.Spring));
+                SlideTo(Ui.Anim(0, 260, Ui.Spring));
             }
             else if (!autoHidden && !atEdge && !overDock)
             {
@@ -845,13 +878,47 @@ namespace Prisma
                 if (my < pillY - (MaxS - S) - 20 || p.Y < monitor.Bottom - (WinH * scale))
                 {
                     autoHidden = true;
-                    slide.BeginAnimation(TranslateTransform.YProperty, Ui.Anim(PillH + BottomMargin + 6, 240, Ui.EaseOut));
+                    SlideTo(Ui.Anim(PillH + BottomMargin + 6, 240, Ui.EaseOut));
                 }
             }
         }
 
+        // ------------------------------------------------------------ vidro real (janela de desfoque abaixo da pilula)
+        void SlideTo(System.Windows.Media.Animation.DoubleAnimation a)
+        {
+            a.Completed += delegate { StopSliding(); SyncBackdrop(); };
+            if (!sliding && realGlass) { sliding = true; CompositionTarget.Rendering += OnSlideFrame; }
+            slide.BeginAnimation(TranslateTransform.YProperty, a);
+        }
+
+        void StopSliding()
+        {
+            if (!sliding) return;
+            sliding = false;
+            CompositionTarget.Rendering -= OnSlideFrame;
+        }
+
+        void OnSlideFrame(object s, EventArgs e) { SyncBackdrop(); }
+
+        void SyncBackdrop()
+        {
+            if (backdrop == null || !realGlass) return;
+            if (!IsVisible || pillW <= 0)
+            {
+                if (backdrop.IsVisible) backdrop.Hide();
+                return;
+            }
+            if (!backdrop.IsVisible) backdrop.Show();
+            int x = (int)Math.Round(monitor.Left + pillX * scale);
+            int y = (int)Math.Round((Top + pillY + slide.Y) * scale);
+            int w = (int)Math.Round(pillW * scale), h = (int)Math.Round(PillH * scale);
+            backdrop.Place(hwnd, x, y, w, h, (int)Math.Round(pillRadius * scale));
+        }
+
         protected override void OnClosed(EventArgs e)
         {
+            StopSliding();
+            if (backdrop != null) { try { backdrop.Close(); } catch { } backdrop = null; }
             if (appBar != null) appBar.Remove();
             base.OnClosed(e);
         }
