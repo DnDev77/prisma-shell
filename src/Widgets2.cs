@@ -42,7 +42,7 @@ namespace Prisma
             Tick();
         }
 
-        static int Rows() { return Math.Max(1, Agents.Pending.Count + Agents.Sessions.Count); }
+        static int Rows() { return Math.Max(1, Agents.Pending.Count + Agents.Sessions.Count + AiTools.OthersRunning.Count()) + (AiTools.InstalledTools.Count() > 2 ? 1 : 0); }
 
         public override void Tick()
         {

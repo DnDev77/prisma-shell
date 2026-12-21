@@ -46,6 +46,8 @@ namespace Prisma
             {
                 TakeOver = false; RenderOnly = true;
                 Config.Load();
+                string acc = args.SkipWhile(a => a != "--accent").Skip(1).FirstOrDefault();
+                if (acc != null) Theme.SetAccent(Theme.ParseHex(acc, Theme.DefaultAccent));
                 Theme.Init();
                 string dir = args.SkipWhile(a => a != "--render-ui").Skip(1).FirstOrDefault() ?? "ui";
                 try { Snap.Run(dir); } catch (Exception ex) { Log.Write("render-ui: " + ex); return 1; }

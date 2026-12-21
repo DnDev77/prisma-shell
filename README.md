@@ -13,6 +13,8 @@
 <p align="center">
   <a href="https://github.com/DnDev77/prisma-shell/releases/latest"><b>Baixar o instalador</b></a>
   ·
+  <a href="https://dndev77.github.io/prisma-landing/">Site</a>
+  ·
   <a href="#desinstalar">Desinstalar</a>
   ·
   <a href="#compilar">Compilar</a>
