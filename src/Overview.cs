@@ -7,25 +7,28 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace Prisma
 {
-    // Visao geral das janelas (substitui o Alt+Tab e o Win+Tab): miniaturas ao vivo feitas pelo proprio DWM sobre vidro.
+    // Alt+Tab / Win+Tab: painel de vidro centralizado com uma grade uniforme de cartoes
+    // (icone + titulo em cima, miniatura ao vivo do DWM embaixo) e um destaque que desliza ate a escolha.
+    // Alt+Tab rapido (soltar antes de ~0,12 s) troca direto, sem desenhar nada.
     public class OverviewWindow : Window
     {
-        static readonly Brush AccRim = Glass.AccentRim(), GlassRim = Glass.Rim();
         static OverviewWindow inst;
-        public static bool IsOpen { get { return inst != null && inst.IsVisible; } }
+        public static bool IsOpen { get { return inst != null && (inst.IsVisible || inst.pending); } }
         public static bool Holding;    // aberto pelo Alt+Tab: soltar o Alt escolhe
 
         class Card
         {
             public AppWindow Win;
             public IntPtr Thumb;
-            public Rect Box, ThumbRect;
+            public Rect Box;        // cartao, relativo ao painel
+            public Rect ThumbRect;  // miniatura, relativa ao painel
             public Border Visual;
-            public ScaleTransform Zoom;
             public bool Minimized;
         }
 
@@ -42,36 +45,49 @@ namespace Prisma
         [DllImport("dwmapi.dll")] static extern int DwmRegisterThumbnail(IntPtr dest, IntPtr src, out IntPtr thumb);
         [DllImport("dwmapi.dll")] static extern int DwmUnregisterThumbnail(IntPtr thumb);
         [DllImport("dwmapi.dll")] static extern int DwmUpdateThumbnailProperties(IntPtr thumb, ref THUMBPROPS props);
-        [DllImport("dwmapi.dll")] static extern int DwmQueryThumbnailSourceSize(IntPtr thumb, out SIZE size);
         const uint TNP_RECTDEST = 1, TNP_OPACITY = 4, TNP_VISIBLE = 8, TNP_CLIENTONLY = 0x10;
 
+        // medidas do painel (unidades WPF)
+        const double Pad = 26, HeadH = 58, FootH = 40, Gap = 14, CardPad = 8, LabelH = 30, Aspect = 1.6, MaxThumbW = 330, MinPanelW = 560;
+
         readonly Grid root = new Grid();
-        readonly Image backdrop = new Image { Stretch = Stretch.Fill };
-        readonly Canvas canvas = new Canvas();
-        readonly Border tint = new Border { Background = Theme.B(0x07060B, 150) };
-        readonly TextBlock title, hint, filterText;
-        readonly Border filterPill;
+        readonly Image sharpBg = new Image { Stretch = Stretch.Fill };
+        readonly Border dim = new Border { Background = Theme.B(0x05040A, 120) };
+        readonly Canvas stage = new Canvas();
+        readonly Grid panel = new Grid();
+        readonly Canvas glassHost = new Canvas { ClipToBounds = true };
+        readonly Image glassImg = new Image { Stretch = Stretch.Fill };
+        readonly Border rim = new Border { BorderThickness = new Thickness(1.1), IsHitTestVisible = false };
+        readonly Canvas layer = new Canvas();
+        readonly Border selector = new Border { CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(2), IsHitTestVisible = false };
+        readonly ScaleTransform zoom = new ScaleTransform(1, 1);
+        readonly TextBlock title, count, filterText, hint;
+        readonly Border filterPill, countPill;
         readonly List<Card> cards = new List<Card>();
         List<AppWindow> all = new List<AppWindow>();
         IntPtr hwnd;
-        double scale = 1, W, H;
+        double scale = 1, W, H, px, py, pw, ph;
         int sel;
         string filter = "";
         DateTime openedAt;
-        bool animating;
+        bool animating, pending;
+        readonly DispatcherTimer showTimer;
 
         public static void Toggle()
         {
-            if (IsOpen) { inst.Close(false); return; }
+            if (inst != null && inst.IsVisible) { inst.Close(false); return; }
             Open(false, false);
         }
 
         public static void Open(bool hold, bool back)
         {
             if (inst == null) inst = new OverviewWindow();
-            if (inst.IsVisible) { inst.Move(back ? -1 : 1); return; }
+            if (inst.IsVisible || inst.pending) { inst.Move(back ? -1 : 1); return; }
             Holding = hold;
-            inst.Present(hold ? (back ? -1 : 1) : 0);
+            inst.Prepare(hold ? (back ? -1 : 1) : 0);
+            // segurando o Alt: so desenha se ele continuar seguro (troca rapida nao pisca a tela)
+            if (hold) { inst.pending = true; inst.showTimer.Start(); }
+            else inst.Present();
         }
 
         // chamados pelo gancho de teclado enquanto o Alt esta seguro
@@ -106,27 +122,62 @@ namespace Prisma
             UseLayoutRounding = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
 
-            root.Children.Add(backdrop);
-            root.Children.Add(tint);
-            root.Children.Add(new Border { Background = Glass.NoiseBrush() });
-            root.Children.Add(canvas);
+            // fundo: a tela nitida, escurecida
+            RenderOptions.SetBitmapScalingMode(sharpBg, BitmapScalingMode.Linear);
+            root.Children.Add(sharpBg);
+            root.Children.Add(dim);
+            root.Children.Add(stage);
 
-            var head = new Grid { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(56, 30, 56, 0) };
-            title = Ui.Display("", 24, Theme.TextBrush, FontWeights.SemiBold);
-            filterText = Ui.Text("", 13, Theme.TextBrush, FontWeights.SemiBold);
-            filterPill = new Border { CornerRadius = new CornerRadius(12), Background = Theme.B(Theme.AccentRgb, 90), Padding = new Thickness(10, 4, 10, 5), Margin = new Thickness(14, 0, 0, 0), Child = filterText, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-            var left = Ui.Row(Ui.VCenter(title), filterPill);
-            head.Children.Add(left);
-            hint = Ui.Text("←→ escolher   ·   Enter abrir   ·   Ctrl+W fechar janela   ·   digite para filtrar   ·   Esc", 12, Theme.B(0xD9D4E6, 170), FontWeights.Medium);
-            hint.HorizontalAlignment = HorizontalAlignment.Right;
-            hint.VerticalAlignment = VerticalAlignment.Center;
-            head.Children.Add(hint);
-            root.Children.Add(head);
+            // painel de vidro: recorte desfocado da tela + tinta + granulado + brilho + borda
+            RenderOptions.SetBitmapScalingMode(glassImg, BitmapScalingMode.Linear);
+            glassHost.Children.Add(glassImg);
+            panel.Children.Add(glassHost);
+            panel.Children.Add(new Border { Background = Theme.B(0x0E0D14, 150), CornerRadius = new CornerRadius(26) });
+            panel.Children.Add(new Border { Background = Glass.NoiseBrush(), CornerRadius = new CornerRadius(26), Opacity = 0.7 });
+            panel.Children.Add(new Border { Background = Glass.Sheen(), CornerRadius = new CornerRadius(26) });
+            rim.BorderBrush = Glass.Rim();
+            rim.CornerRadius = new CornerRadius(26);
+            panel.Children.Add(rim);
+            panel.Effect = Ui.Shadow(48, 14, 0.55);
+            panel.RenderTransform = zoom;
+
+            selector.Background = Theme.B(Theme.AccentRgb, 54);
+            selector.BorderBrush = Glass.AccentRim();
+            layer.Children.Add(selector);
+            panel.Children.Add(layer);
+
+            // cabecalho: titulo, contagem e filtro
+            title = Ui.Display("Janelas", 20, Theme.TextBrush, FontWeights.SemiBold);
+            count = Ui.Text("", 11.5, Theme.TextBrush, FontWeights.SemiBold);
+            countPill = new Border { CornerRadius = new CornerRadius(9), Background = Theme.B(0xFFFFFF, 26), Padding = new Thickness(8, 2, 8, 3), Margin = new Thickness(10, 3, 0, 0), Child = count, VerticalAlignment = VerticalAlignment.Center };
+            filterText = Ui.Text("", 12.5, Theme.TextBrush, FontWeights.SemiBold);
+            filterPill = new Border { CornerRadius = new CornerRadius(11), Background = Theme.B(Theme.AccentRgb, 110), Padding = new Thickness(10, 3, 10, 4), Margin = new Thickness(10, 3, 0, 0), Child = Ui.Row(Ui.VCenter(Ui.Glyph("\uE721", 11, Theme.TextBrush)), Ui.M(Ui.VCenter(filterText), 6, 0, 0, 0)), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            var head = Ui.Row(Ui.VCenter(title), countPill, filterPill);
+            head.VerticalAlignment = VerticalAlignment.Top;
+            head.Margin = new Thickness(Pad + 4, 20, Pad, 0);
+            panel.Children.Add(head);
+
+            hint = Ui.Text("Tab / ←→ escolher   ·   Enter abrir   ·   Ctrl+W fechar   ·   digite para filtrar   ·   Esc", 11.5, Theme.B(0xD9D4E6, 150), FontWeights.Medium);
+            hint.HorizontalAlignment = HorizontalAlignment.Center;
+            hint.VerticalAlignment = VerticalAlignment.Bottom;
+            hint.Margin = new Thickness(0, 0, 0, 15);
+            panel.Children.Add(hint);
+
+            stage.Children.Add(panel);
             Content = root;
+
+            showTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            showTimer.Tick += delegate { showTimer.Stop(); if (pending) { pending = false; Present(); } };
 
             PreviewKeyDown += OnKey;
             TextInput += OnTextInput;
             Deactivated += delegate { if (IsVisible && !Holding && (DateTime.Now - openedAt).TotalMilliseconds > 400) Close(false); };
+            // clique fora do painel fecha
+            MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                var p = e.GetPosition(stage);
+                if (p.X < px || p.Y < py || p.X > px + pw || p.Y > py + ph) Close(false);
+            };
             MouseRightButtonUp += delegate { Close(false); };
             SourceInitialized += delegate
             {
@@ -137,26 +188,35 @@ namespace Prisma
             };
         }
 
-        void Present(int step)
+        // lista de janelas na ordem de uso (a primeira e a atual); a escolha inicial e a anterior
+        void Prepare(int step)
+        {
+            WindowTracker.Refresh();
+            all = WindowTracker.Windows.Where(w => Native.IsWindow(w.Hwnd)).ToList();
+            filter = "";
+            int n = all.Count;
+            sel = n > 1 && step != 0 ? (step > 0 ? 1 : n - 1) : 0;
+        }
+
+        void Present()
         {
             RECT work;
             RECT mon = Native.PrimaryMonitor(out work);
             double s = App.Scale;
             Left = mon.Left / s; Top = mon.Top / s; Width = W = mon.Width / s; Height = H = mon.Height / s;
-            backdrop.Source = Glass.Snapshot(mon.Left, mon.Top, mon.Width, mon.Height);
-            WindowTracker.Refresh();
-            all = WindowTracker.Windows.Where(w => Native.IsWindow(w.Hwnd)).ToList();
-            filter = "";
+            stage.Width = W; stage.Height = H;
+            BitmapSource sharp;
+            glassImg.Source = Glass.Snapshot(mon.Left, mon.Top, mon.Width, mon.Height, out sharp);
+            sharpBg.Source = sharp;
             filterPill.Visibility = Visibility.Collapsed;
             openedAt = DateTime.Now;
             Show();
             Native.SendKeys(0xE8, 0xE8 | 0x8000);
             Activate();
             Focus();
-            Build();
-            sel = all.Count > 1 && step != 0 ? (step > 0 ? 1 : cards.Count - 1) : 0;
-            Highlight();
-            Animate(true);
+            all = all.Where(w => Native.IsWindow(w.Hwnd)).ToList();
+            Build(false);
+            Animate();
             Sounds.Play("open");
         }
 
@@ -175,137 +235,149 @@ namespace Prisma
             return w.Exe != null ? System.IO.Path.GetFileNameWithoutExtension(w.Exe) : "";
         }
 
-        void Build()
+        // ------------------------------------------------------------ layout: grade uniforme que deixa as miniaturas maiores
+        void Build(bool keepPanel)
         {
             Unregister();
-            canvas.Children.Clear();
+            foreach (var c in cards) layer.Children.Remove(c.Visual);
             cards.Clear();
             var list = Visible();
-            title.Text = list.Count == 0 ? (all.Count == 0 ? "Nenhuma janela aberta" : "Nada com esse nome") : (list.Count == 1 ? "1 janela" : list.Count + " janelas");
-            if (list.Count == 0) return;
+            int n = list.Count;
+            count.Text = n.ToString();
+            countPill.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+            title.Text = n == 0 ? (all.Count == 0 ? "Nenhuma janela aberta" : "Nada com esse nome") : "Janelas";
 
-            double top = 96, side = 56, bottom = 56, gap = 22, label = 40;
-            double aw = W - side * 2, ah = H - top - bottom;
-            var sizes = new List<Size>();
-            foreach (var w in list)
+            double maxW = W * 0.9, maxH = H * 0.84;
+            int cols = 1, rows = 1;
+            double tw = 0;
+            int waste = int.MaxValue;
+            for (int c = 1; c <= Math.Max(1, n); c++)
             {
-                RECT r;
-                bool min = Native.IsIconic(w.Hwnd);
-                if (!min && AskSession.WindowBounds(w.Hwnd, out r) && r.Width > 40 && r.Height > 40) sizes.Add(new Size(r.Width / scale, r.Height / scale));
-                else sizes.Add(new Size(W * 0.6, H * 0.6));
+                int r = (int)Math.Ceiling(Math.Max(1, n) / (double)c);
+                double byW = (maxW - Pad * 2 - (c - 1) * Gap) / c - CardPad * 2;
+                double byH = ((maxH - HeadH - FootH - (r - 1) * Gap) / r - CardPad * 2 - LabelH) * Aspect;
+                double t = Math.Min(MaxThumbW, Math.Min(byW, byH));
+                int wst = c * r - Math.Max(1, n);
+                // maior miniatura; empate: menos buracos na grade, depois mais colunas (painel deitado)
+                if (t > tw + 0.5 || (Math.Abs(t - tw) <= 0.5 && wst <= waste)) { tw = t; cols = c; rows = r; waste = wst; }
             }
-            // escolhe o numero de linhas que deixa as miniaturas maiores
-            int bestRows = 1; double bestArea = -1;
-            for (int rows = 1; rows <= list.Count; rows++)
+            tw = Math.Floor(Math.Max(110, tw));
+            double th = Math.Floor(tw / Aspect);
+            double cw = tw + CardPad * 2, ch = th + CardPad * 2 + LabelH;
+
+            double gridW = n == 0 ? 0 : cols * cw + (cols - 1) * Gap;
+            double gridH = n == 0 ? 60 : rows * ch + (rows - 1) * Gap;
+            if (!keepPanel || n > 0)
             {
-                int cols = (int)Math.Ceiling(list.Count / (double)rows);
-                double cw = (aw - (cols - 1) * gap) / cols, ch = (ah - (rows - 1) * gap) / rows - label;
-                if (cw < 120 || ch < 80) continue;
-                double area = 0;
-                foreach (var sz in sizes) { double k = Math.Min(Math.Min(cw / sz.Width, ch / sz.Height), 0.62); area += sz.Width * k * sz.Height * k; }
-                if (area > bestArea) { bestArea = area; bestRows = rows; }
+                pw = Math.Max(MinPanelW, gridW + Pad * 2);
+                ph = HeadH + gridH + FootH;
+                px = Math.Round((W - pw) / 2); py = Math.Round((H - ph) / 2);
+                PlacePanel();
             }
-            int nc = (int)Math.Ceiling(list.Count / (double)bestRows);
-            double cellW = (aw - (nc - 1) * gap) / nc, cellH = (ah - (bestRows - 1) * gap) / bestRows;
-            double usedH = 0;
-            var rowsH = new List<double>();
-            for (int r = 0; r < bestRows; r++)
+
+            double y0 = HeadH;
+            for (int i = 0; i < n; i++)
             {
-                double mh = 0;
-                for (int c = 0; c < nc; c++)
+                int r = i / cols, c = i % cols;
+                int inRow = Math.Min(cols, n - r * cols);
+                double rowW = inRow * cw + (inRow - 1) * Gap;
+                double x = (pw - rowW) / 2 + c * (cw + Gap);   // ultima linha centralizada
+                double y = y0 + r * (ch + Gap);
+                var card = new Card { Win = list[i], Minimized = Native.IsIconic(list[i].Hwnd) };
+                card.Box = new Rect(x, y, cw, ch);
+                // miniatura: proporcao da janela, encaixada na area 16:10
+                double ww = tw, wh = th;
+                RECT wr;
+                if (!card.Minimized && AskSession.WindowBounds(list[i].Hwnd, out wr) && wr.Width > 40 && wr.Height > 40)
                 {
-                    int i = r * nc + c;
-                    if (i >= list.Count) break;
-                    double k = Math.Min(Math.Min(cellW / sizes[i].Width, (cellH - label) / sizes[i].Height), 0.62);
-                    mh = Math.Max(mh, sizes[i].Height * k + label);
+                    double k = Math.Min(tw / (wr.Width / scale), th / (wr.Height / scale));
+                    ww = Math.Floor(wr.Width / scale * k); wh = Math.Floor(wr.Height / scale * k);
                 }
-                rowsH.Add(mh);
-                usedH += mh;
+                double areaX = x + CardPad, areaY = y + CardPad + LabelH;
+                card.ThumbRect = new Rect(areaX + (tw - ww) / 2, areaY + (th - wh) / 2, ww, wh);
+                MakeVisual(card, i, tw, th);
+                cards.Add(card);
             }
-            usedH += (bestRows - 1) * gap;
-            double y = top + Math.Max(0, (ah - usedH) / 2);
-            for (int r = 0; r < bestRows; r++)
-            {
-                int start = r * nc, count = Math.Min(nc, list.Count - start);
-                var ks = new List<double>();
-                double rowW = 0;
-                for (int c = 0; c < count; c++)
+            if (hwnd != IntPtr.Zero)
+                foreach (var c in cards)
                 {
-                    int i = start + c;
-                    double k = Math.Min(Math.Min(cellW / sizes[i].Width, (cellH - label) / sizes[i].Height), 0.62);
-                    ks.Add(k);
-                    rowW += Math.Max(sizes[i].Width * k, 180);
+                    if (c.Minimized) continue;
+                    IntPtr t;
+                    if (DwmRegisterThumbnail(hwnd, c.Win.Hwnd, out t) == 0) c.Thumb = t;
                 }
-                rowW += (count - 1) * gap;
-                double x = side + (aw - rowW) / 2;
-                for (int c = 0; c < count; c++)
-                {
-                    int i = start + c;
-                    double tw = sizes[i].Width * ks[c], th = sizes[i].Height * ks[c];
-                    double boxW = Math.Max(tw, 180);
-                    var card = new Card { Win = list[i], Minimized = Native.IsIconic(list[i].Hwnd) };
-                    card.Box = new Rect(x - 8, y + (rowsH[r] - th - label) / 2 - 8, boxW + 16, th + label + 16);
-                    card.ThumbRect = new Rect(x + (boxW - tw) / 2, card.Box.Top + 8, tw, th);
-                    MakeVisual(card, cards.Count);
-                    cards.Add(card);
-                    x += boxW + gap;
-                }
-                y += rowsH[r] + gap;
-            }
-            foreach (var c in cards)
-            {
-                if (c.Minimized) continue;
-                IntPtr t;
-                if (DwmRegisterThumbnail(hwnd, c.Win.Hwnd, out t) == 0) c.Thumb = t;
-            }
             if (sel >= cards.Count) sel = cards.Count - 1;
             if (sel < 0) sel = 0;
-            Place(1, 255);
+            selector.Visibility = cards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Highlight(false);
+            Place(zoom.ScaleX, animating ? (byte)(255 * Math.Max(0, (zoom.ScaleX - 0.95) / 0.05)) : (byte)255);
         }
 
-        void MakeVisual(Card c, int index)
+        void PlacePanel()
+        {
+            Canvas.SetLeft(panel, px); Canvas.SetTop(panel, py);
+            panel.Width = pw; panel.Height = ph;
+            glassHost.Width = pw; glassHost.Height = ph;
+            glassHost.Clip = new RectangleGeometry(new Rect(0, 0, pw, ph), 26, 26);
+            glassImg.Width = W; glassImg.Height = H;
+            Canvas.SetLeft(glassImg, -px); Canvas.SetTop(glassImg, -py);
+            layer.Width = pw; layer.Height = ph;
+            zoom.CenterX = pw / 2; zoom.CenterY = ph / 2;
+        }
+
+        void MakeVisual(Card c, int index, double tw, double th)
         {
             var g = new Grid();
+            // area da miniatura (fundo discreto: a janela entra por cima, pelo DWM)
+            var area = new Border { Width = tw, Height = th, CornerRadius = new CornerRadius(10), Background = Theme.B(0xFFFFFF, 9), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, CardPad + LabelH, 0, 0) };
             if (c.Minimized)
             {
-                var ph = new Border { Width = c.ThumbRect.Width, Height = c.ThumbRect.Height, CornerRadius = new CornerRadius(10), Background = Theme.B(0xFFFFFF, 10), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 8, 0, 0) };
-                var big = new Image { Width = 56, Height = 56 };
+                var big = new Image { Width = 44, Height = 44 };
+                RenderOptions.SetBitmapScalingMode(big, BitmapScalingMode.HighQuality);
                 Icons.GetAsync(IconTarget(c.Win), 96, Icons.ICONONLY, delegate(ImageSource src) { big.Source = src; });
-                var col = Ui.Col(big, Ui.M(Ui.Text("Minimizada", 12, Theme.SubBrush, FontWeights.Medium), 0, 8, 0, 0));
-                ((TextBlock)col.Children[1]).HorizontalAlignment = HorizontalAlignment.Center;
+                var lbl = Ui.Text("Minimizada", 11.5, Theme.SubBrush, FontWeights.Medium);
+                lbl.HorizontalAlignment = HorizontalAlignment.Center;
+                var col = Ui.Col(big, Ui.M(lbl, 0, 8, 0, 0));
                 col.VerticalAlignment = VerticalAlignment.Center; col.HorizontalAlignment = HorizontalAlignment.Center;
-                ph.Child = col;
-                g.Children.Add(ph);
+                area.Child = col;
             }
-            var icon = new Image { Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center };
+            g.Children.Add(area);
+
+            // rotulo: icone + titulo, e o fechar aparece no hover (fora da miniatura, que cobre o que estiver embaixo)
+            var head = new Grid { Height = LabelH, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(CardPad + 2, CardPad - 1, CardPad, 0) };
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.ColumnDefinitions.Add(new ColumnDefinition());
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var icon = new Image { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center };
+            RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
             Icons.GetAsync(IconTarget(c.Win), 32, Icons.ICONONLY, delegate(ImageSource src) { icon.Source = src; });
-            var name = Ui.Text(string.IsNullOrEmpty(c.Win.Title) ? AppName(c.Win) : c.Win.Title, 13, Theme.TextBrush, FontWeights.SemiBold);
-            name.MaxWidth = c.Box.Width - 70;
-            var row = Ui.Row(icon, Ui.M(Ui.VCenter(name), 8, 0, 0, 0));
-            row.VerticalAlignment = VerticalAlignment.Bottom;
-            row.HorizontalAlignment = HorizontalAlignment.Center;
-            row.Margin = new Thickness(10, 0, 10, 11);
-            g.Children.Add(row);
-            var x = Ui.Button(Ui.Glyph("\uE711", 10, Theme.TextBrush), 11, Theme.B(0x000000, 150), Theme.B(0xF0566A, 230), null);
-            x.Width = x.Height = 22;
-            x.HorizontalAlignment = HorizontalAlignment.Right; x.VerticalAlignment = VerticalAlignment.Top;
-            x.Margin = new Thickness(0, -8, -8, 0);
-            x.Visibility = Visibility.Collapsed;
+            head.Children.Add(icon);
+            string app = AppName(c.Win);
+            var name = Ui.Text(string.IsNullOrEmpty(c.Win.Title) ? app : c.Win.Title, 12, Theme.TextBrush, FontWeights.SemiBold);
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            name.VerticalAlignment = VerticalAlignment.Center;
+            name.Margin = new Thickness(8, 0, 6, 1);
+            name.ToolTip = string.IsNullOrEmpty(app) ? c.Win.Title : app + " — " + c.Win.Title;
+            Grid.SetColumn(name, 1);
+            head.Children.Add(name);
             var win = c.Win;
-            x.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; CloseWindow(win); };
-            g.Children.Add(x);
-            var b = new Border { Child = g, Width = c.Box.Width, Height = c.Box.Height, CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1.5), Cursor = Cursors.Hand };
-            c.Zoom = new ScaleTransform(1, 1, c.Box.Width / 2, c.Box.Height / 2);
-            b.RenderTransform = c.Zoom;
+            var x = Ui.Button(Ui.Glyph("\uE711", 9, Theme.TextBrush), 10, Theme.B(0xFFFFFF, 20), Theme.B(0xF0566A, 230), delegate { CloseWindow(win); });
+            x.Width = x.Height = 20;
+            x.VerticalAlignment = VerticalAlignment.Center;
+            x.Visibility = Visibility.Hidden;
+            Grid.SetColumn(x, 2);
+            head.Children.Add(x);
+            g.Children.Add(head);
+
+            var b = new Border { Child = g, Width = c.Box.Width, Height = c.Box.Height, CornerRadius = new CornerRadius(16), Background = Brushes.Transparent, Cursor = Cursors.Hand };
             Canvas.SetLeft(b, c.Box.Left);
             Canvas.SetTop(b, c.Box.Top);
             int idx = index;
-            b.MouseEnter += delegate { x.Visibility = Visibility.Visible; if (sel != idx) { sel = idx; Highlight(); } };
-            b.MouseLeave += delegate { x.Visibility = Visibility.Collapsed; };
-            b.MouseLeftButtonUp += delegate { sel = idx; Close(true); };
-            b.MouseUp += delegate(object s, MouseButtonEventArgs e) { if (e.ChangedButton == MouseButton.Middle) CloseWindow(win); };
+            b.MouseEnter += delegate { x.Visibility = Visibility.Visible; b.Background = Theme.B(0xFFFFFF, 12); if (sel != idx) { sel = idx; Highlight(true); } };
+            b.MouseLeave += delegate { x.Visibility = Visibility.Hidden; b.Background = Brushes.Transparent; };
+            b.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; sel = idx; Close(true); };
+            b.MouseUp += delegate(object s, MouseButtonEventArgs e) { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; CloseWindow(win); } };
             c.Visual = b;
-            canvas.Children.Add(b);
+            layer.Children.Add(b);
         }
 
         static string IconTarget(AppWindow w)
@@ -313,30 +385,43 @@ namespace Prisma
             var app = w.Aumid != null ? AppIndex.FindByAumid(w.Aumid) : null;
             if (app == null && w.Exe != null) app = AppIndex.FindByExe(w.Exe);
             if (app != null) return app.Target;
-            if (w.Aumid != null && (w.Exe == null || w.Exe.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase))) return "shell:AppsFolder\\" + w.Aumid;
+            if (w.Aumid != null && w.Aumid.IndexOf('!') > 0) return "shell:AppsFolder\\" + w.Aumid;
             return w.Exe;
         }
 
-        void Highlight()
+        // ------------------------------------------------------------ selecao: o destaque desliza ate o cartao
+        void Highlight(bool animate)
         {
-            for (int i = 0; i < cards.Count; i++)
+            if (sel < 0 || sel >= cards.Count) return;
+            var r = cards[sel].Box;
+            if (!animate || selector.Width == 0 || double.IsNaN(selector.Width))
             {
-                bool on = i == sel;
-                cards[i].Visual.Background = on ? Theme.B(Theme.AccentRgb, 46) : Theme.B(0xFFFFFF, 12);
-                cards[i].Visual.BorderBrush = on ? AccRim : GlassRim;
+                Canvas.SetLeft(selector, r.Left); Canvas.SetTop(selector, r.Top);
+                selector.BeginAnimation(Canvas.LeftProperty, null); selector.BeginAnimation(Canvas.TopProperty, null);
+                selector.BeginAnimation(WidthProperty, null); selector.BeginAnimation(HeightProperty, null);
+                selector.Width = r.Width; selector.Height = r.Height;
+                return;
             }
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            Action<DependencyProperty, double> go = delegate(DependencyProperty p, double to)
+            {
+                selector.BeginAnimation(p, new DoubleAnimation(to, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+            };
+            go(Canvas.LeftProperty, r.Left); go(Canvas.TopProperty, r.Top);
+            go(WidthProperty, r.Width); go(HeightProperty, r.Height);
         }
 
         void Move(int d)
         {
-            if (cards.Count == 0) return;
-            sel = (sel + d + cards.Count) % cards.Count;
-            Highlight();
+            int n = IsVisible ? cards.Count : Visible().Count;
+            if (n == 0) return;
+            sel = (sel + d + n) % n;
+            if (IsVisible) Highlight(true);
         }
 
         void MoveRow(int d)
         {
-            if (cards.Count == 0) return;
+            if (!IsVisible || cards.Count == 0) return;
             var cur = cards[sel].Box;
             int best = -1; double bestD = double.MaxValue;
             for (int i = 0; i < cards.Count; i++)
@@ -346,30 +431,31 @@ namespace Prisma
                 double dist = Math.Abs(b.Top - cur.Top) * 3 + Math.Abs((b.Left + b.Width / 2) - (cur.Left + cur.Width / 2));
                 if (dist < bestD) { bestD = dist; best = i; }
             }
-            if (best >= 0) { sel = best; Highlight(); }
+            if (best >= 0) { sel = best; Highlight(true); }
         }
 
-        // posiciona as miniaturas do DWM (pixels do dispositivo) acompanhando a escala de cada cartao
+        // miniaturas do DWM em pixels do dispositivo, acompanhando a escala do painel (k) em volta do centro
         void Place(double k, byte opacity)
         {
+            double cx = px + pw / 2, cy = py + ph / 2;
             foreach (var c in cards)
             {
-                c.Zoom.ScaleX = c.Zoom.ScaleY = k;
                 if (c.Thumb == IntPtr.Zero) continue;
-                double cx = c.Box.Left + c.Box.Width / 2, cy = c.Box.Top + c.Box.Height / 2;
                 var r = c.ThumbRect;
-                double l = cx + (r.Left - cx) * k, t = cy + (r.Top - cy) * k, rr = cx + (r.Right - cx) * k, b = cy + (r.Bottom - cy) * k;
+                double l = cx + (px + r.Left - cx) * k, t = cy + (py + r.Top - cy) * k;
+                double rr = cx + (px + r.Right - cx) * k, b = cy + (py + r.Bottom - cy) * k;
                 var p = new THUMBPROPS
                 {
                     dwFlags = TNP_RECTDEST | TNP_OPACITY | TNP_VISIBLE | TNP_CLIENTONLY,
-                    rcDestination = new RECT { Left = (int)(l * scale), Top = (int)(t * scale), Right = (int)(rr * scale), Bottom = (int)(b * scale) },
+                    rcDestination = new RECT { Left = (int)Math.Round(l * scale), Top = (int)Math.Round(t * scale), Right = (int)Math.Round(rr * scale), Bottom = (int)Math.Round(b * scale) },
                     opacity = opacity, fVisible = true, fSourceClientAreaOnly = false
                 };
                 DwmUpdateThumbnailProperties(c.Thumb, ref p);
             }
         }
 
-        void Animate(bool opening)
+        // entrada: fundo escurece, painel cresce de 95% para 100% e as miniaturas acompanham
+        void Animate()
         {
             if (animating) return;
             animating = true;
@@ -377,12 +463,17 @@ namespace Prisma
             EventHandler tick = null;
             tick = delegate
             {
-                double p = Math.Min(1, (DateTime.Now - t0).TotalMilliseconds / 200.0);
+                double p = Math.Min(1, (DateTime.Now - t0).TotalMilliseconds / 170.0);
                 double e = 1 - Math.Pow(1 - p, 3);
-                canvas.Opacity = e; tint.Opacity = 0.35 + 0.65 * e;
-                Place(0.94 + 0.06 * e, (byte)(255 * e));
+                double k = 0.95 + 0.05 * e;
+                zoom.ScaleX = zoom.ScaleY = k;
+                panel.Opacity = e;
+                dim.Opacity = e;
+                Place(k, (byte)(255 * e));
                 if (p >= 1) { CompositionTarget.Rendering -= tick; animating = false; }
             };
+            zoom.ScaleX = zoom.ScaleY = 0.95;
+            panel.Opacity = 0; dim.Opacity = 0;
             CompositionTarget.Rendering += tick;
         }
 
@@ -395,22 +486,32 @@ namespace Prisma
                 t.Stop();
                 if (!IsVisible) return;
                 if (!Native.IsWindow(w.Hwnd) || !Native.IsWindowVisible(w.Hwnd)) all.Remove(w);
-                Build();
-                Highlight();
+                Build(false);
             };
             t.Start();
         }
 
         void Close(bool activate)
         {
+            if (pending)
+            {
+                // Alt+Tab rapido: nada foi desenhado, so troca
+                pending = false;
+                showTimer.Stop();
+                Holding = false;
+                var list = Visible();
+                if (activate && sel >= 0 && sel < list.Count) WindowTracker.Activate(list[sel].Hwnd);
+                return;
+            }
             if (!IsVisible) return;
             Holding = false;
             AppWindow target = activate && sel >= 0 && sel < cards.Count ? cards[sel].Win : null;
             Unregister();
             Hide();
-            canvas.Children.Clear();
+            foreach (var c in cards) layer.Children.Remove(c.Visual);
             cards.Clear();
-            backdrop.Source = null;
+            glassImg.Source = null;
+            sharpBg.Source = null;
             if (target != null) WindowTracker.Activate(target.Hwnd);
         }
 
@@ -446,11 +547,10 @@ namespace Prisma
             filterText.Text = f;
             filterPill.Visibility = f.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             sel = 0;
-            Build();
-            Highlight();
+            Build(true);   // o painel so muda de tamanho se sobrar algo, sem "pular" a cada letra
         }
 
-        // usado pelo --render-ui (sem DWM: so os cartoes)
+        // usado pelo --render-ui (sem DWM: placeholders no lugar das miniaturas)
         public static FrameworkElement SnapContent()
         {
             var w = new OverviewWindow();
@@ -459,18 +559,20 @@ namespace Prisma
             double s = App.Scale;
             w.W = mon.Width / s; w.H = mon.Height / s;
             w.root.Width = w.W; w.root.Height = w.H;
-            w.backdrop.Source = Glass.Snapshot(mon.Left, mon.Top, mon.Width, mon.Height);
+            w.stage.Width = w.W; w.stage.Height = w.H;
+            BitmapSource sharp;
+            w.glassImg.Source = Glass.Snapshot(mon.Left, mon.Top, mon.Width, mon.Height, out sharp);
+            w.sharpBg.Source = sharp;
             w.all = WindowTracker.Windows.Take(7).ToList();
             w.scale = s;
-            w.Build();
-            w.sel = Math.Min(1, w.cards.Count - 1);
-            w.Highlight();
+            w.sel = Math.Min(1, Math.Max(0, w.all.Count - 1));
+            w.Build(false);
             foreach (var c in w.cards)
                 if (!c.Minimized)
                 {
-                    var ph = new Border { Width = c.ThumbRect.Width, Height = c.ThumbRect.Height, Background = Theme.B(0xFFFFFF, 30) };
+                    var ph = new Border { Width = c.ThumbRect.Width, Height = c.ThumbRect.Height, CornerRadius = new CornerRadius(6), Background = Theme.B(0xFFFFFF, 30) };
                     Canvas.SetLeft(ph, c.ThumbRect.Left); Canvas.SetTop(ph, c.ThumbRect.Top);
-                    w.canvas.Children.Add(ph);
+                    w.layer.Children.Add(ph);
                 }
             w.Content = null;
             return w.root;
