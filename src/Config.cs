@@ -77,6 +77,7 @@ namespace Prisma
         public string DockStyle { get; set; }      // glass, compact, floating, solid, light, accent
         public string DockIndicator { get; set; }  // dot, bar, none (app aberto)
         public string DockCorners { get; set; }    // "" (o estilo decide), pill, soft, square
+        public string DockMonitors { get; set; }   // all (um Dock por monitor), primary, mouse (segue o mouse)
 
         public Settings()
         {
@@ -130,6 +131,7 @@ namespace Prisma
             DockStyle = "glass";
             DockIndicator = "dot";
             DockCorners = "";
+            DockMonitors = "all";
         }
     }
 

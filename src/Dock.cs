@@ -65,14 +65,27 @@ namespace Prisma
         bool animating, hovering, hiddenForFullscreen, autoHidden;
         DateTime lastFrame;
         double pillX, pillY, pillW;
-        DispatcherTimer tick;
+        DispatcherTimer tick, hover;
         int tickCount;
         bool trashFull, trashBusy;
         DockItem dropTarget;
 
-        public DockWindow()
+        // ---- varios monitores: o Dock principal (Instance, criado pelo App) cuida dos extras, um por monitor.
+        // device = monitor deste Dock (null = o principal). Ajustes sao globais: Configure/Rebuild/... no
+        // principal valem para todos.
+        string device;
+        readonly bool main;
+        readonly List<DockWindow> extras = new List<DockWindow>();
+        DispatcherTimer reconfigure;
+        Action onWatch, onWindows;
+
+        public DockWindow() : this(null, true) { }
+
+        DockWindow(string device, bool main)
         {
-            Instance = this;
+            this.device = device;
+            this.main = main;
+            if (main) Instance = this;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -159,9 +172,10 @@ namespace Prisma
             }
             catch (Exception ex) { Log.Write("dock vidro: " + ex.Message); backdrop = null; realGlass = false; }
             IsVisibleChanged += delegate { SyncBackdrop(); };
-            FullscreenWatch.Changed += delegate { CheckFullscreen(); };
+            onWatch = delegate { CheckFullscreen(); };
+            FullscreenWatch.Changed += onWatch;
             FullscreenWatch.Start();
-            WindowTracker.Changed += delegate
+            onWindows = delegate
             {
                 CheckFullscreen();
                 // janela que acabou de entrar em tela cheia: nao traz o Dock de volta por cima dela
@@ -169,11 +183,12 @@ namespace Prisma
                 Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
                 SyncBackdrop();
             };
-            Configure();
+            WindowTracker.Changed += onWindows;
+            if (main) Configure(); else ConfigureSelf();
             tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             tick.Tick += delegate { OnTick(); };
             tick.Start();
-            var hover = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+            hover = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
             hover.Tick += delegate { AutoHideTick(); };
             hover.Start();
         }
@@ -187,28 +202,70 @@ namespace Prisma
             if (msg == TaskbarCreated)
             {
                 var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-                t.Tick += delegate { t.Stop(); if (App.TakeOver) ExplorerTaskbar.Hide(); Configure(); };
+                t.Tick += delegate { t.Stop(); if (App.TakeOver) ExplorerTaskbar.Hide(); RequestConfigure(); };
                 t.Start();
             }
-            if (msg == Native.WM_DISPLAYCHANGE) Dispatcher.BeginInvoke(new Action(Configure), DispatcherPriority.Background);
+            // monitor ligado/desligado, resolucao ou escala: refaz todos os Docks (uma vez so, mesmo vindo de varios)
+            if (msg == Native.WM_DISPLAYCHANGE || msg == 0x02E0 /* WM_DPICHANGED */) RequestConfigure();
             if (msg == Native.WM_SETTINGCHANGE && (w.ToInt64() == 0x14 || w.ToInt64() == 0x2F)) Dispatcher.BeginInvoke(new Action(RefreshGlass), DispatcherPriority.Background);
             return IntPtr.Zero;
         }
 
         // ------------------------------------------------------------ geometria / posicao
+        // ajustes sao globais: no principal, refaz ele, cria/fecha os Docks dos outros monitores e refaz os extras
         public void Configure()
+        {
+            if (!main && Instance != null) { Instance.Configure(); return; }
+            if (DockMonitors.Mode != "mouse") device = null;
+            ConfigureSelf();
+            if (main) SyncMonitors();
+            foreach (var d in extras) d.ConfigureSelf();
+        }
+
+        void RequestConfigure()
+        {
+            var m = main || Instance == null ? this : Instance;
+            if (m.reconfigure == null)
+            {
+                m.reconfigure = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(350) };
+                m.reconfigure.Tick += delegate { m.reconfigure.Stop(); m.Configure(); };
+            }
+            m.reconfigure.Stop();
+            m.reconfigure.Start();
+        }
+
+        // um Dock extra para cada monitor que nao e o principal (modo "todos os monitores")
+        void SyncMonitors()
+        {
+            if (App.RenderOnly) return;
+            var want = DockMonitors.Extras(DockMonitors.Mode, DockMonitors.All());
+            foreach (var d in extras.Where(x => !want.Contains(x.device)).ToList())
+            {
+                extras.Remove(d);
+                try { d.Close(); } catch (Exception ex) { Log.Write("dock extra: " + ex.Message); }
+            }
+            foreach (var dev in want)
+            {
+                if (extras.Any(x => x.device == dev)) continue;
+                var d = new DockWindow(dev, false);
+                extras.Add(d);
+                d.Show();   // OnSourceInitialized faz o ConfigureSelf
+            }
+        }
+
+        void ConfigureSelf()
         {
             ApplyLook();
             Geometry(Config.S.IconSize);
-            RefreshGlass();
-            Rebuild();
+            RefreshGlassSelf();
+            RebuildSelf();
             // nao coube? encolhe os icones (como o macOS) ate caber na tela
             for (int i = 0; i < 3 && RestWidth(S) > WinW - 48 && S > 34; i++)
             {
                 double ratio = (WinW - 48) / RestWidth(S);
                 Geometry(Math.Max(34, Math.Floor(S * ratio)));
-                RefreshGlass();
-                Rebuild();
+                RefreshGlassSelf();
+                RebuildSelf();
             }
         }
 
@@ -218,8 +275,10 @@ namespace Prisma
             MaxS = Config.S.Magnify ? Math.Round(S * 1.62) : S;
             PillH = S + PadY * 2;
             WinH = PillH + BottomMargin + (MaxS - S) + 52;
-            RECT work;
-            monitor = Native.PrimaryMonitor(out work);
+            var mi = DockMonitors.Find(device);
+            monitor = mi.Bounds;
+            onPrimary = mi.Primary;
+            RECT work = mi.Work;
             WinW = monitor.Width / scale;
             monLeft = monitor.Left / scale;
             bandX = -1;
@@ -228,7 +287,7 @@ namespace Prisma
             FitBand();
             root.Width = WinW; root.Height = WinH;
             // por padrao o Dock flutua sobre as janelas (como no macOS); reservar a faixa e opcional
-            if (App.TakeOver && !Config.S.AutoHide && Config.S.ReserveDockSpace) appBar.Reserve((int)Math.Ceiling((PillH + BottomMargin + 4) * scale));
+            if (App.TakeOver && !Config.S.AutoHide && Config.S.ReserveDockSpace) appBar.Reserve((int)Math.Ceiling((PillH + BottomMargin + 4) * scale), monitor);
             else if (appBar != null) appBar.Remove();
         }
 
@@ -251,11 +310,19 @@ namespace Prisma
         void Refit()
         {
             double want = Config.S.IconSize;
-            if (RestWidth(S) > WinW - 48 && S > 34) Configure();
-            else if (S < want && RestWidth(want) <= WinW - 48) Configure();
+            // cada Dock cabe no seu monitor (monitores de larguras diferentes)
+            if (RestWidth(S) > WinW - 48 && S > 34) ConfigureSelf();
+            else if (S < want && RestWidth(want) <= WinW - 48) ConfigureSelf();
         }
 
         public void RefreshGlass()
+        {
+            if (!main && Instance != null) { Instance.RefreshGlass(); return; }
+            RefreshGlassSelf();
+            foreach (var d in extras) d.RefreshGlassSelf();
+        }
+
+        void RefreshGlassSelf()
         {
             // estilos sem desfoque (flutuante, solida) nao precisam do vidro nem do papel de parede
             if (realGlass || !look.Blur)
@@ -302,6 +369,13 @@ namespace Prisma
 
         // ------------------------------------------------------------ itens
         public void Rebuild()
+        {
+            if (!main && Instance != null) { Instance.Rebuild(); return; }
+            RebuildSelf();
+            foreach (var d in extras) d.RebuildSelf();
+        }
+
+        void RebuildSelf()
         {
             foreach (var it in list) if (it.Widget != null) it.Widget.Visibility = Visibility.Collapsed;
             list.Clear();
@@ -517,7 +591,7 @@ namespace Prisma
             return false;
         }
 
-        public void OnWindowsChanged() { SyncRunning(true); Refit(); }
+        public void OnWindowsChanged() { SyncRunning(true); Refit(); foreach (var d in extras) d.OnWindowsChanged(); }
 
         // ------------------------------------------------------------ layout + ampliacao
         void Layout()
@@ -893,7 +967,7 @@ namespace Prisma
             catch (Exception ex) { Log.Write("drop: " + ex.Message); }
         }
 
-        public void TickWidgets() { foreach (var it in list) if (it.Widget != null) it.Widget.Tick(); }
+        public void TickWidgets() { foreach (var it in list) if (it.Widget != null) it.Widget.Tick(); foreach (var d in extras) d.TickWidgets(); }
 
         // ------------------------------------------------------------ estado periodico
         void OnTick()
@@ -944,13 +1018,14 @@ namespace Prisma
         // como o recorte de tela, nao fazem o Dock piscar) e volta na hora quando sai da tela cheia.
         void CheckFullscreen()
         {
-            bool fs = WindowTracker.FullscreenForeground();
+            // tela cheia e por monitor: video no monitor 2 esconde so o Dock do monitor 2
+            bool fs = WindowTracker.FullscreenOn(monitor);
             if (fs && !hiddenForFullscreen)
             {
                 if (fsConfirm == null)
                 {
                     fsConfirm = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
-                    fsConfirm.Tick += delegate { fsConfirm.Stop(); if (WindowTracker.FullscreenForeground()) SetFullscreenHidden(true); };
+                    fsConfirm.Tick += delegate { fsConfirm.Stop(); if (WindowTracker.FullscreenOn(monitor)) SetFullscreenHidden(true); };
                 }
                 if (!fsConfirm.IsEnabled) fsConfirm.Start();
                 return;
@@ -966,28 +1041,66 @@ namespace Prisma
             if (hide == hiddenForFullscreen) return;
             hiddenForFullscreen = hide;
             if (hide) Hide(); else { Show(); Layout(); }
-            if (Island.Instance != null) Island.Instance.SetFullscreen(hide);
-            GameHud.Update(hide);
+            SyncIsland();
         }
+
+        // a Ilha e o painel de jogo ficam no monitor principal: refletem a tela cheia de la
+        void SyncIsland()
+        {
+            if (!main) return;
+            bool fs = onPrimary ? hiddenForFullscreen : WindowTracker.FullscreenForeground();
+            if (fs != islandFullscreen)
+            {
+                islandFullscreen = fs;
+                if (Island.Instance != null) Island.Instance.SetFullscreen(fs);
+            }
+            GameHud.Update(fs);
+        }
+
+        bool onPrimary = true, islandFullscreen;
 
         void OnTickFullscreen()
         {
             CheckFullscreen();
-            GameHud.Update(hiddenForFullscreen);
+            SyncIsland();
             if (!hiddenForFullscreen && hwnd != IntPtr.Zero && tickCount % 3 == 0)
                 Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // continua por cima (NOSIZE|NOMOVE|NOACTIVATE)
         }
 
+        // "segue o mouse": encostou na borda de baixo de outro monitor, o Dock vai para la (como no macOS)
+        bool FollowMouse(POINT p)
+        {
+            if (DockMonitors.Contains(monitor, p)) return false;
+            var here = DockMonitors.At(p);
+            if (here == null || p.Y < here.Bounds.Bottom - 3) return false;
+            var target = DockMonitors.EdgeTarget(p, new List<MonInfo> { here }, device);
+            if (target == null) return false;
+            device = target.Primary ? null : target.Device;
+            hiddenForFullscreen = false;
+            if (!IsVisible) Show();
+            ConfigureSelf();
+            CheckFullscreen();
+            SyncIsland();
+            autoHidden = false;
+            // entra deslizando de baixo
+            slide.BeginAnimation(TranslateTransform.YProperty, null);
+            slide.Y = PillH + BottomMargin + 6;
+            SlideTo(Ui.Anim(0, 300, Ui.Spring));
+            return true;
+        }
+
         void AutoHideTick()
         {
+            POINT p;
+            Native.GetCursorPos(out p);
+            if (main && DockMonitors.Mode == "mouse" && FollowMouse(p)) return;
             if (!Config.S.AutoHide || hiddenForFullscreen)
             {
                 if (autoHidden) { autoHidden = false; SlideTo(Ui.Anim(0, 220, Ui.EaseOut)); }
                 return;
             }
-            POINT p;
-            Native.GetCursorPos(out p);
-            bool atEdge = p.Y >= monitor.Bottom - 3;
+            // so a borda de baixo do monitor deste Dock
+            bool atEdge = p.Y >= monitor.Bottom - 3 && p.X >= monitor.Left && p.X < monitor.Right;
             bool overDock = hovering || GlassPopup.IsOpen;
             if (autoHidden && atEdge)
             {
@@ -997,7 +1110,7 @@ namespace Prisma
             else if (!autoHidden && !atEdge && !overDock)
             {
                 double my = p.Y / scale - Top;
-                if (my < pillY - (MaxS - S) - 20 || p.Y < monitor.Bottom - (WinH * scale))
+                if (my < pillY - (MaxS - S) - 20 || p.Y < monitor.Bottom - (WinH * scale) || !DockMonitors.Contains(monitor, p))
                 {
                     autoHidden = true;
                     SlideTo(Ui.Anim(PillH + BottomMargin + 6, 240, Ui.EaseOut));
@@ -1039,12 +1152,15 @@ namespace Prisma
 
         // --render-ui: o Dock num estilo, recortado em volta da pilula, sobre o papel de parede (sem mostrar a janela).
         // hoverAt >= 0 simula o cursor sobre o item de indice hoverAt (ampliacao).
-        public static FrameworkElement SnapContent(string style, string indicator, string corners, int hoverAt, out double w, out double h)
+        public static FrameworkElement SnapContent(string style, string indicator, string corners, int hoverAt, out double w, out double h) { return SnapContent(style, indicator, corners, hoverAt, null, out w, out h); }
+
+        // device: monitor (null = principal), para conferir o Dock de outro monitor
+        public static FrameworkElement SnapContent(string style, string indicator, string corners, int hoverAt, string device, out double w, out double h)
         {
             string os = Config.S.DockStyle, oi = Config.S.DockIndicator, oc = Config.S.DockCorners;
             Config.S.DockStyle = style; Config.S.DockIndicator = indicator; Config.S.DockCorners = corners;
             var prev = Instance;
-            var d = new DockWindow();
+            var d = new DockWindow(device, true);
             Instance = prev;
             d.scale = App.Scale;
             d.Configure();
@@ -1095,6 +1211,14 @@ namespace Prisma
 
         protected override void OnClosed(EventArgs e)
         {
+            foreach (var d in extras.ToList()) { try { d.Close(); } catch { } }
+            extras.Clear();
+            if (onWatch != null) FullscreenWatch.Changed -= onWatch;
+            if (onWindows != null) WindowTracker.Changed -= onWindows;
+            if (tick != null) tick.Stop();
+            if (hover != null) hover.Stop();
+            if (fsConfirm != null) fsConfirm.Stop();
+            if (animating) { animating = false; CompositionTarget.Rendering -= OnFrame; }
             StopSliding();
             if (backdrop != null) { try { backdrop.Close(); } catch { } backdrop = null; }
             if (appBar != null) appBar.Remove();
@@ -1298,8 +1422,10 @@ namespace Prisma
             CloseAll();
             double scale = App.Scale;
             Point a = anchor.PointToScreen(new Point(anchor.ActualWidth / 2, 0));
+            // monitor do proprio Dock (pode nao ser o principal)
+            var at = DockMonitors.At(new POINT { X = (int)a.X, Y = (int)a.Y - 4 });
             RECT work;
-            RECT mon = Native.PrimaryMonitor(out work);
+            RECT mon = at != null ? at.Bounds : Native.PrimaryMonitor(out work);
             double left = a.X / scale - w / 2;
             left = Math.Max(mon.Left / scale + 8, Math.Min(mon.Right / scale - w - 8, left));
             double top = a.Y / scale - h - 16;

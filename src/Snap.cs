@@ -92,6 +92,13 @@ namespace Prisma
             Save(m, w, h, Path.Combine(dir, "dock-compact-none-square.png"));
             m = DockWindow.SnapContent("floating", "bar", "", 3, out w, out h);
             Save(m, w, h, Path.Combine(dir, "dock-floating-bar-hover.png"));
+            int k = 2;
+            foreach (var mon in DockMonitors.All())
+            {
+                if (mon.Primary) continue;
+                m = DockWindow.SnapContent("glass", "dot", "", -1, mon.Device, out w, out h);
+                Save(m, w, h, Path.Combine(dir, "dock-monitor-" + (k++) + ".png"));
+            }
         }
 
         public static void Run(string dir)

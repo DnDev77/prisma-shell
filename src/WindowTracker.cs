@@ -154,13 +154,56 @@ namespace Prisma
         // telas do proprio Windows que cobrem o monitor mas nao sao "app em tela cheia" (Alt+Tab, Win+Tab, Iniciar, area de trabalho)
         static readonly string[] SystemOverlays = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "ForegroundStaging", "Windows.UI.Core.CoreWindow", "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow", "LockScreenControllerProxyWindow" };
 
-        public static bool FullscreenForeground() { return IsFullscreen(Native.GetForegroundWindow()); }
+        // tela cheia no monitor principal (Ilha, avisos, papel de parede)
+        public static bool FullscreenForeground()
+        {
+            RECT work;
+            return IsFullscreen(Native.GetForegroundWindow(), Native.PrimaryMonitor(out work));
+        }
+
+        public static bool IsFullscreen(IntPtr h)
+        {
+            RECT work;
+            return IsFullscreen(h, Native.PrimaryMonitor(out work));
+        }
+
+        // Tela cheia no monitor 'mon' (um Dock por monitor). Se a janela em foco esta nesse monitor, ela decide
+        // (como antes). Se o foco esta em outro monitor, decide a janela de cima nesse monitor: video em tela
+        // cheia no monitor 2 continua escondendo o Dock 2 enquanto se trabalha no monitor 1.
+        public static bool FullscreenOn(RECT mon)
+        {
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg != IntPtr.Zero && Same(MonitorOf(fg), mon, 0)) return IsFullscreen(fg, mon);
+            IntPtr top = IntPtr.Zero;
+            Native.EnumWindows(delegate(IntPtr h, IntPtr l)
+            {
+                if (!Native.IsWindowVisible(h) || Native.IsIconic(h)) return true;
+                // camadas transparentes/flutuantes (overlay da NVIDIA, Discord, Game Bar) nao sao "a janela de cima"
+                long ex = Native.GetExStyle(h);
+                if ((ex & (Native.WS_EX_TOOLWINDOW | Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE)) != 0) return true;
+                RECT r;
+                if (!Native.GetWindowRect(h, out r) || r.Width < 200 || r.Height < 200) return true;
+                if (Native.IsCloaked(h) || !Same(MonitorOf(h), mon, 0)) return true;
+                top = h;
+                return false;
+            }, IntPtr.Zero);
+            return IsFullscreen(top, mon);
+        }
+
+        static RECT MonitorOf(IntPtr h)
+        {
+            IntPtr m = Native.MonitorFromWindow(h, Native.MONITOR_DEFAULTTONEAREST);
+            var mi = new MONITORINFO();
+            mi.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO));
+            Native.GetMonitorInfo(m, ref mi);
+            return mi.rcMonitor;
+        }
 
         const long WS_CAPTION = 0x00C00000L, WS_THICKFRAME = 0x00040000L;
         const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
 
-        // A janela h esta em tela cheia no monitor principal (onde ficam o Dock e a Ilha)?
-        public static bool IsFullscreen(IntPtr h)
+        // A janela h esta em tela cheia no monitor 'target'?
+        public static bool IsFullscreen(IntPtr h, RECT target)
         {
             if (h == IntPtr.Zero || Own.Contains(h) || h == Native.GetShellWindow()) return false;
             if (Native.IsIconic(h) || !Native.IsWindowVisible(h) || Native.IsCloaked(h)) return false;
@@ -174,12 +217,11 @@ namespace Prisma
             var mi = new MONITORINFO();
             mi.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO));
             if (!Native.GetMonitorInfo(mon, ref mi)) return false;
-            RECT work;
-            RECT prim = Native.PrimaryMonitor(out work);
-            if (!Same(mi.rcMonitor, prim, 0)) return false;
+            if (!Same(mi.rcMonitor, target, 0)) return false;
             // jogo em tela cheia exclusiva: o Windows ja sabe
             int q;
-            try { if (Native.SHQueryUserNotificationState(out q) == 0 && q == QUNS_RUNNING_D3D_FULL_SCREEN) return true; } catch { }
+            if (h == Native.GetForegroundWindow())
+                try { if (Native.SHQueryUserNotificationState(out q) == 0 && q == QUNS_RUNNING_D3D_FULL_SCREEN) return true; } catch { }
             RECT r;
             if (!Native.GetWindowRect(h, out r)) return false;
             var m = mi.rcMonitor;
