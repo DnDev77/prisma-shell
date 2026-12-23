@@ -53,6 +53,16 @@ namespace Prisma
                 try { Snap.Run(dir); } catch (Exception ex) { Log.Write("render-ui: " + ex); return 1; }
                 return 0;
             }
+            if (Has("--bench"))
+            {
+                // medicoes de desempenho (nao toma a area de trabalho nem os atalhos)
+                TakeOver = false; RenderOnly = true;
+                Config.Load();
+                Theme.Init();
+                string dir = args.SkipWhile(a => a != "--bench").Skip(1).FirstOrDefault() ?? "bench";
+                try { Bench.Run(dir); } catch (Exception ex) { Log.Write("bench: " + ex); return 1; }
+                return 0;
+            }
             if (Has("--test-glass"))
             {
                 string dir = args.SkipWhile(a => a != "--test-glass").Skip(1).FirstOrDefault() ?? "glass";
@@ -136,6 +146,7 @@ namespace Prisma
 
         static void Start()
         {
+            var boot = Stopwatch.StartNew();
             AppIndex.Ready += OnIndexReady;
             AppIndex.Refresh();
             WindowTracker.Start();
@@ -199,21 +210,51 @@ namespace Prisma
             listener.IsBackground = true;
             listener.Start();
 
-            // devolve ao Windows a memoria que a shell nao esta usando (comeca 40 s apos iniciar, depois a cada 5 min)
+            // coletas de geracao 2 em segundo plano, sem pausar a UI no meio de uma animacao
+            try { System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency; } catch { }
+
+            // pre-aquece busca e Alt+Tab logo depois de a shell assentar: a primeira tecla Win ja abre na hora
+            var warm = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+            warm.Tick += delegate { warm.Stop(); Prewarm(); };
+            warm.Start();
+
+            // devolve ao Windows a memoria que a shell nao esta usando (comeca 40 s apos iniciar, depois a cada 5 min).
+            // Esvaziar o working set faz a proxima abertura pagar falta de pagina: so esvazia de verdade a cada
+            // 30 min e, logo depois, aquece de novo a busca e o Alt+Tab.
             var trim = new DispatcherTimer { Interval = TimeSpan.FromSeconds(40) };
+            DateTime lastTrim = DateTime.MinValue;
             trim.Tick += delegate
             {
                 trim.Interval = TimeSpan.FromMinutes(5);
-                if (SearchWindow.IsOpen) return;
+                if (SearchWindow.IsOpen || OverviewWindow.IsOpen) return;
                 GC.Collect(2, GCCollectionMode.Optimized);
+                if ((DateTime.Now - lastTrim).TotalMinutes < 30) return;
+                lastTrim = DateTime.Now;
                 Native.TrimMemory();
+                var rewarm = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                rewarm.Tick += delegate { rewarm.Stop(); Prewarm(); };
+                rewarm.Start();
             };
             trim.Start();
 
             var reindex = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
             reindex.Tick += delegate { AppIndex.Refresh(); };
             reindex.Start();
-            Log.Write("Prisma Shell iniciada (takeover=" + TakeOver + ", escala=" + Scale + ")");
+            double sinceLaunch = 0;
+            try { sinceLaunch = (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds; } catch { }
+            Log.Write("Prisma Shell iniciada (takeover=" + TakeOver + ", escala=" + Scale + ", Start " + boot.ElapsedMilliseconds + " ms, desde o processo " + (int)sinceLaunch + " ms)");
+        }
+
+        static void Prewarm()
+        {
+            if (SearchWindow.IsOpen || OverviewWindow.IsOpen) return;
+            try { SearchWindow.Prewarm(); } catch (Exception ex) { Log.Write("pre-aquecer busca: " + ex.Message); }
+            // o Alt+Tab no proximo ciclo ocioso, para nao somar as duas montagens no mesmo quadro
+            Current.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+            {
+                if (OverviewWindow.IsOpen) return;
+                try { OverviewWindow.Prewarm(); } catch (Exception ex) { Log.Write("pre-aquecer alt+tab: " + ex.Message); }
+            }));
         }
 
         // Fixa automaticamente apps conhecidos quando aparecem instalados (uma vez cada).

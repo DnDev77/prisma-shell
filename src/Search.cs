@@ -64,16 +64,60 @@ namespace Prisma
         public static void Toggle()
         {
             if (inst == null) inst = new SearchWindow();
+            inst.EndWarm();
             if (inst.IsVisible && !inst.closing) inst.Dismiss();
             else inst.Present("");
         }
 
-        public static bool IsOpen { get { return inst != null && inst.IsVisible; } }
+        public static bool IsOpen { get { return inst != null && !inst.warming && inst.IsVisible; } }
 
         public static void Open(string text)
         {
             if (inst == null) inst = new SearchWindow();
+            inst.EndWarm();
             inst.Present(text);
+        }
+
+        // ------------------------------------------------------------ captura antecipada
+        // O gancho de teclado chama PreCapture quando a tecla Win desce: o vidro fica pronto antes de ela subir.
+        // (copiar a tela pela GDI espera a composicao do DWM, ~1 quadro; assim isso nao atrasa a abertura.)
+        static readonly object shotGate = new object();
+        static System.Threading.Tasks.Task<BitmapSource> preShot;
+        static DateTime preShotAt;
+        bool warming;
+
+        static Int32Rect ShotRect()
+        {
+            RECT work;
+            RECT mon = Native.PrimaryMonitor(out work);
+            double s = App.Scale;
+            double left = (mon.Left + mon.Width / 2.0) / s - (PW + M * 2) / 2, top = (mon.Top + mon.Height * 0.2) / s - M;
+            return new Int32Rect((int)((left + M) * s), (int)((top + M) * s), (int)(PW * s), (int)(PH * s));
+        }
+
+        public static void PreCapture()
+        {
+            try
+            {
+                var r = ShotRect();
+                var t = System.Threading.Tasks.Task.Factory.StartNew(() => Glass.Snapshot(r.X, r.Y, r.Width, r.Height));
+                lock (shotGate) { preShot = t; preShotAt = DateTime.UtcNow; }
+            }
+            catch (Exception ex) { Log.Write("pre-captura: " + ex.Message); }
+        }
+
+        // captura antecipada recente (ate 1,5 s) ou uma nova, feita agora
+        static BitmapSource TakeShot()
+        {
+            System.Threading.Tasks.Task<BitmapSource> t;
+            DateTime at;
+            lock (shotGate) { t = preShot; at = preShotAt; preShot = null; }
+            if (t != null && (DateTime.UtcNow - at).TotalMilliseconds < 1500)
+            {
+                try { if (t.Wait(300) && t.Result != null) return t.Result; } catch { }
+            }
+            var r = ShotRect();
+            return Glass.Snapshot(r.X, r.Y, r.Width, r.Height);
         }
 
         SearchWindow()
@@ -205,7 +249,7 @@ namespace Prisma
             shadowHost.RenderTransform = zoom;
             Content = shadowHost;
 
-            fileTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+            fileTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
             fileTimer.Tick += delegate { fileTimer.Stop(); AddFiles(lastQuery); };
 
             PreviewKeyDown += OnKey;
@@ -262,13 +306,15 @@ namespace Prisma
 
         void Present(string text)
         {
+            var t0 = Stopwatch.StartNew();
             closing = false;
             RECT work;
             RECT mon = Native.PrimaryMonitor(out work);
             double s = App.Scale;
             Left = (mon.Left + mon.Width / 2.0) / s - Width / 2;
             Top = (mon.Top + mon.Height * 0.2) / s - M;
-            backdrop.Source = Glass.Snapshot((int)((Left + M) * s), (int)((Top + M) * s), (int)(PW * s), (int)(PH * s));
+            backdrop.Source = TakeShot();
+            double shotMs = t0.Elapsed.TotalMilliseconds;
             if (AppIndex.Loaded < DateTime.Now.AddMinutes(-10)) AppIndex.Refresh();
             ResetAnswer();
             Sounds.Play("open");
@@ -282,11 +328,57 @@ namespace Prisma
             box.Focus();
             Keyboard.Focus(box);
             box.CaretIndex = box.Text.Length;
-            BeginAnimation(OpacityProperty, Ui.Anim(1, 130, Ui.EaseOut));
-            zoom.ScaleX = zoom.ScaleY = 0.965;
-            zoom.BeginAnimation(ScaleTransform.ScaleXProperty, Ui.Anim(1, 200, Ui.Spring));
-            zoom.BeginAnimation(ScaleTransform.ScaleYProperty, Ui.Anim(1, 200, Ui.Spring));
+            // entrada curta, sem "quique": aparece quase na hora, como os paineis do sistema
+            BeginAnimation(OpacityProperty, Ui.Anim(1, 100, Ui.EaseOut));
+            zoom.ScaleX = zoom.ScaleY = 0.975;
+            zoom.BeginAnimation(ScaleTransform.ScaleXProperty, Ui.Anim(1, 160, Ui.EaseOut));
+            zoom.BeginAnimation(ScaleTransform.ScaleYProperty, Ui.Anim(1, 160, Ui.EaseOut));
+            PerfLog.Write("busca abrir", t0.Elapsed.TotalMilliseconds, "captura " + shotMs.ToString("0.0") + " ms");
         }
+
+        // primeira exibicao fora da tela, sem ativar: paga HWND, JIT, layout e render antes da primeira tecla Win
+        public static void Prewarm()
+        {
+            if (inst == null) inst = new SearchWindow();
+            var w = inst;
+            if (w.IsVisible || w.warming) return;
+            var sw = Stopwatch.StartNew();
+            w.warming = true;
+            w.Left = -32000; w.Top = -32000;
+            w.ShowActivated = false;
+            w.Query("ab");
+            w.Query("1+1");
+            w.Query("");
+            w.BeginAnimation(OpacityProperty, null);   // o fade de fechar deixaria a janela em 0 e pularia o render
+            w.Opacity = 1;
+            w.Show();
+            w.UpdateLayout();
+            // resposta da IA: o markdown tambem e montado uma vez (JIT do Md)
+            try { Md.Render(new StackPanel(), "**a** `b`\n\n- c\n\n```\nx\n```", PW - 60); } catch { }
+            PerfLog.Write("busca pre-aquecer", sw.Elapsed.TotalMilliseconds, null);
+            var done = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
+            done.Tick += delegate { done.Stop(); w.EndWarm(); };
+            done.Start();
+        }
+
+        void EndWarm()
+        {
+            if (!warming) return;
+            warming = false;
+            Hide();
+            Opacity = 0;
+            ShowActivated = true;
+        }
+
+        // usado pelo --bench: digita a palavra letra a letra
+        public static void BenchType(string word)
+        {
+            if (inst == null) inst = new SearchWindow();
+            for (int i = 1; i <= word.Length; i++) inst.box.Text = word.Substring(0, i);
+            inst.box.Text = "";
+        }
+
+        public static void BenchShot() { TakeShot(); }
 
         public void Dismiss()
         {
@@ -476,11 +568,33 @@ namespace Prisma
             if (!string.IsNullOrWhiteSpace(q) && q.Trim().Length >= 3 && !q.StartsWith(">")) fileTimer.Start();
         }
 
+        // arquivos vem do indice do Windows numa thread do pool: digitar nunca espera a consulta.
+        // Cada consulta tem um numero; resposta de uma consulta velha e descartada.
+        int fileGen;
+
         void AddFiles(string q)
         {
             if (q != lastQuery || !IsVisible) return;
-            var files = AppIndex.Files(q.Trim(), 5);
-            if (files.Count == 0 || q != lastQuery) return;
+            int gen = ++fileGen;
+            string term = q.Trim();
+            var t0 = Stopwatch.StartNew();
+            System.Threading.Tasks.Task.Factory.StartNew(() => AppIndex.Files(term, 5)).ContinueWith(t =>
+            {
+                var found = t.IsFaulted ? new List<string>() : t.Result;
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (gen != fileGen) return;
+                    PerfLog.Write("busca arquivos", t0.Elapsed.TotalMilliseconds, found.Count + " itens, fora da UI");
+                    MergeFiles(q, found);
+                }));
+            });
+        }
+
+        void MergeFiles(string q, List<string> files)
+        {
+            if (q != lastQuery || !IsVisible || answering || askImage != null) return;
+            if (files.Count == 0) return;
+            var keep = sel >= 0 && sel < results.Count ? results[sel] : null;
             int insertBeforeWeb = results.FindIndex(r => r.Badge == "Web");
             if (insertBeforeWeb < 0) insertBeforeWeb = results.Count;
             foreach (var f in files)
@@ -496,6 +610,9 @@ namespace Prisma
             }
             if (results.Count > MaxRows) results = results.Take((int)MaxRows).ToList();
             Render();
+            // os arquivos chegam depois: mantem a escolha que a pessoa ja tinha feito com as setas
+            int again = keep != null ? results.IndexOf(keep) : -1;
+            if (again > 0) Select(again);
         }
 
         void Render()

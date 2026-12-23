@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -19,8 +20,12 @@ namespace Prisma
     public class OverviewWindow : Window
     {
         static OverviewWindow inst;
-        public static bool IsOpen { get { return inst != null && (inst.IsVisible || inst.pending); } }
+        public static bool IsOpen { get { return inst != null && !inst.warming && (inst.IsVisible || inst.pending); } }
         public static bool Holding;    // aberto pelo Alt+Tab: soltar o Alt escolhe
+
+        // captura da tela feita em paralelo assim que o atalho chega (some atras do atraso de 120 ms do Alt)
+        Task<BitmapSource[]> shot;
+        bool warming;
 
         class Card
         {
@@ -75,6 +80,7 @@ namespace Prisma
 
         public static void Toggle()
         {
+            if (inst != null) inst.EndWarm();
             if (inst != null && inst.IsVisible) { inst.Close(false); return; }
             Open(false, false);
         }
@@ -82,8 +88,10 @@ namespace Prisma
         public static void Open(bool hold, bool back)
         {
             if (inst == null) inst = new OverviewWindow();
+            inst.EndWarm();
             if (inst.IsVisible || inst.pending) { inst.Move(back ? -1 : 1); return; }
             Holding = hold;
+            inst.BeginShot();
             inst.Prepare(hold ? (back ? -1 : 1) : 0);
             // segurando o Alt: so desenha se ele continuar seguro (troca rapida nao pisca a tela)
             if (hold) { inst.pending = true; inst.showTimer.Start(); }
@@ -191,23 +199,68 @@ namespace Prisma
         // lista de janelas na ordem de uso (a primeira e a atual); a escolha inicial e a anterior
         void Prepare(int step)
         {
-            WindowTracker.Refresh();
-            all = WindowTracker.Windows.Where(w => Native.IsWindow(w.Hwnd)).ToList();
+            all = FreshList();
             filter = "";
             int n = all.Count;
             sel = n > 1 && step != 0 ? (step > 0 ? 1 : n - 1) : 0;
         }
 
+        // Ordem Z atual sem refazer o WindowTracker inteiro (que avisa o Dock e o faz se remontar a cada Alt+Tab).
+        // Se aparecer uma janela de app que o rastreador ainda nao conhece, cai no Refresh completo.
+        static List<AppWindow> FreshList()
+        {
+            var known = new Dictionary<IntPtr, AppWindow>();
+            foreach (var w in WindowTracker.Windows) known[w.Hwnd] = w;
+            var list = new List<AppWindow>();
+            bool unknown = false;
+            IntPtr shellWin = Native.GetShellWindow();
+            uint self = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+            Native.EnumWindows(delegate(IntPtr h, IntPtr l)
+            {
+                AppWindow w;
+                if (known.TryGetValue(h, out w))
+                {
+                    if (WindowTracker.IsAppWindow(h)) { w.Title = Native.WindowText(h); list.Add(w); }
+                    return true;
+                }
+                if (unknown || h == shellWin || WindowTracker.Own.Contains(h) || !WindowTracker.IsAppWindow(h)) return true;
+                uint pid;
+                Native.GetWindowThreadProcessId(h, out pid);
+                if (pid != self) unknown = true;
+                return true;
+            }, IntPtr.Zero);
+            if (!unknown) return list;
+            WindowTracker.Refresh();
+            return WindowTracker.Windows.Where(w => Native.IsWindow(w.Hwnd)).ToList();
+        }
+
+        void BeginShot()
+        {
+            RECT work;
+            RECT mon = Native.PrimaryMonitor(out work);
+            shot = Task.Factory.StartNew(delegate()
+            {
+                BitmapSource sharp;
+                var blur = Glass.Snapshot(mon.Left, mon.Top, mon.Width, mon.Height, out sharp);
+                return new BitmapSource[] { blur, sharp };
+            });
+        }
+
         void Present()
         {
+            var t0 = System.Diagnostics.Stopwatch.StartNew();
             RECT work;
             RECT mon = Native.PrimaryMonitor(out work);
             double s = App.Scale;
             Left = mon.Left / s; Top = mon.Top / s; Width = W = mon.Width / s; Height = H = mon.Height / s;
             stage.Width = W; stage.Height = H;
-            BitmapSource sharp;
-            glassImg.Source = Glass.Snapshot(mon.Left, mon.Top, mon.Width, mon.Height, out sharp);
-            sharpBg.Source = sharp;
+            if (shot == null) BeginShot();
+            BitmapSource[] pics = null;
+            try { if (shot.Wait(400)) pics = shot.Result; } catch (Exception ex) { Log.Write("overview captura: " + ex.Message); }
+            shot = null;
+            double waited = t0.Elapsed.TotalMilliseconds;
+            glassImg.Source = pics != null ? pics[0] : null;
+            sharpBg.Source = pics != null ? pics[1] : null;
             filterPill.Visibility = Visibility.Collapsed;
             openedAt = DateTime.Now;
             Show();
@@ -218,6 +271,7 @@ namespace Prisma
             Build(false);
             Animate();
             Sounds.Play("open");
+            PerfLog.Write("alt+tab abrir", t0.Elapsed.TotalMilliseconds, "espera da captura " + waited.ToString("0.0") + " ms, " + cards.Count + " janelas");
         }
 
         List<AppWindow> Visible()
@@ -298,7 +352,7 @@ namespace Prisma
                 MakeVisual(card, i, tw, th);
                 cards.Add(card);
             }
-            if (hwnd != IntPtr.Zero)
+            if (hwnd != IntPtr.Zero && !warming)
                 foreach (var c in cards)
                 {
                     if (c.Minimized) continue;
@@ -463,7 +517,7 @@ namespace Prisma
             EventHandler tick = null;
             tick = delegate
             {
-                double p = Math.Min(1, (DateTime.Now - t0).TotalMilliseconds / 170.0);
+                double p = Math.Min(1, (DateTime.Now - t0).TotalMilliseconds / 150.0);
                 double e = 1 - Math.Pow(1 - p, 3);
                 double k = 0.95 + 0.05 * e;
                 zoom.ScaleX = zoom.ScaleY = k;
@@ -499,6 +553,7 @@ namespace Prisma
                 pending = false;
                 showTimer.Stop();
                 Holding = false;
+                shot = null;
                 var list = Visible();
                 if (activate && sel >= 0 && sel < list.Count) WindowTracker.Activate(list[sel].Hwnd);
                 return;
@@ -548,6 +603,79 @@ namespace Prisma
             filterPill.Visibility = f.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             sel = 0;
             Build(true);   // o painel so muda de tamanho se sobrar algo, sem "pular" a cada letra
+        }
+
+        // Pre-aquecimento: mostra a janela uma vez fora da tela, sem ativar e sem miniaturas, e monta a grade.
+        // Assim o primeiro Alt+Tab nao paga a criacao do HWND, o JIT e a primeira passada de layout/render.
+        public static void Prewarm()
+        {
+            if (inst == null) inst = new OverviewWindow();
+            var w = inst;
+            if (w.IsVisible || w.pending || w.warming) return;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            w.warming = true;
+            w.ShowActivated = false;
+            w.Left = -32000; w.Top = -32000; w.Width = w.W = 1280; w.Height = w.H = 800;
+            w.stage.Width = w.W; w.stage.Height = w.H;
+            w.Show();
+            w.all = WindowTracker.Windows.Take(6).ToList();
+            w.sel = 0;
+            w.Build(false);
+            w.Highlight(true);
+            w.UpdateLayout();
+            PerfLog.Write("alt+tab pre-aquecer", sw.Elapsed.TotalMilliseconds, null);
+            // esconde depois de um quadro desenhado (paga tambem o render)
+            var done = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
+            done.Tick += delegate { done.Stop(); w.EndWarm(); };
+            done.Start();
+        }
+
+        void EndWarm()
+        {
+            if (!warming) return;
+            warming = false;
+            Unregister();
+            foreach (var c in cards) layer.Children.Remove(c.Visual);
+            cards.Clear();
+            Hide();
+            ShowActivated = true;
+        }
+
+        // usados pelo --bench
+        public static void BenchList() { FreshList(); }
+
+        // Alt segurado: a captura corre durante o atraso de 120 ms; devolve quanto a UI ainda esperou por ela
+        public static double BenchHold()
+        {
+            var w = inst;
+            w.EndWarm();
+            w.BeginShot();
+            w.Prepare(1);
+            System.Threading.Thread.Sleep(120);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            BitmapSource[] pics = w.shot.Result;
+            double waited = sw.Elapsed.TotalMilliseconds;
+            w.shot = null;
+            w.glassImg.Source = pics[0];
+            w.sharpBg.Source = pics[1];
+            w.Build(false);
+            w.UpdateLayout();
+            w.Unregister();
+            return waited;
+        }
+        public static void BenchBuild()
+        {
+            var w = inst;
+            w.EndWarm();
+            w.BeginShot();
+            w.Prepare(1);
+            BitmapSource[] pics = w.shot.Result;
+            w.shot = null;
+            w.glassImg.Source = pics[0];
+            w.sharpBg.Source = pics[1];
+            w.Build(false);
+            w.UpdateLayout();
+            w.Unregister();
         }
 
         // usado pelo --render-ui (sem DWM: placeholders no lugar das miniaturas)

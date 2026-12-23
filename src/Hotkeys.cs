@@ -29,7 +29,16 @@ namespace Prisma
             thread = new Thread(Loop);
             thread.IsBackground = true;
             thread.Name = "prisma-winkey";
+            // o gancho roda em todas as teclas do sistema: prioridade alta para nunca atrasar a digitacao
+            thread.Priority = ThreadPriority.Highest;
             thread.Start();
+        }
+
+        // despacha para a UI na frente de layout/render/timers: o atalho reage no mesmo quadro
+        static void Fast(Action a)
+        {
+            var app = System.Windows.Application.Current;
+            if (app != null) app.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, a);
         }
 
         public static void Stop()
@@ -65,17 +74,23 @@ namespace Prisma
         {
             if (n >= 0)
             {
-                var k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(KBDLLHOOKSTRUCT));
-                bool injected = (k.flags & 0x10) != 0;
+                // KBDLLHOOKSTRUCT: vkCode no deslocamento 0, flags no 8 (le direto, sem alocar a estrutura a cada tecla)
+                uint flags = (uint)Marshal.ReadInt32(l, 8);
+                bool injected = (flags & 0x10) != 0;
                 uint m = (uint)w.ToInt64();
                 bool down = m == Native.WM_KEYDOWN || m == Native.WM_SYSKEYDOWN;
                 bool up = m == Native.WM_KEYUP || m == Native.WM_SYSKEYUP;
                 if (!injected)
                 {
-                    uint vk = k.vkCode;
+                    uint vk = (uint)Marshal.ReadInt32(l, 0);
                     if (vk == VK_LWIN || vk == VK_RWIN)
                     {
-                        if (down && !winDown) { winDown = true; other = false; winCombo = false; }
+                        if (down && !winDown)
+                        {
+                            winDown = true; other = false; winCombo = false;
+                            // a captura do vidro da busca comeca ja: fica pronta antes de a tecla subir
+                            if (Enabled) ThreadPool.QueueUserWorkItem(delegate { SearchWindow.PreCapture(); });
+                        }
                         else if (up)
                         {
                             bool tap = winDown && !other;
@@ -85,7 +100,7 @@ namespace Prisma
                             {
                                 MaskedRelease(vk, true);
                                 var t = Tapped;
-                                if (t != null) App.UI(t);
+                                if (t != null) Fast(t);
                                 return new IntPtr(1);
                             }
                             if (combo) { MaskedRelease(vk, true); return new IntPtr(1); }
@@ -97,7 +112,7 @@ namespace Prisma
                         else if (up)
                         {
                             altDown = false;
-                            if (altTab) { altTab = false; App.UI(OverviewWindow.HoldRelease); }
+                            if (altTab) { altTab = false; Fast(OverviewWindow.HoldRelease); }
                             if (altUsed) { altUsed = false; MaskedRelease(vk, vk == VK_RMENU); return new IntPtr(1); }
                         }
                     }
@@ -109,18 +124,18 @@ namespace Prisma
                             // Win+Tab
                             if (winDown)
                             {
-                                if (down) { winCombo = true; App.UI(OverviewWindow.Toggle); }
+                                if (down) { winCombo = true; Fast(OverviewWindow.Toggle); }
                                 return new IntPtr(1);
                             }
                             // Alt+Tab (sem Ctrl: Ctrl+Alt+Tab continua sendo o do Windows)
-                            bool alt = altDown || (k.flags & 0x20) != 0;
+                            bool alt = altDown || (flags & 0x20) != 0;
                             if (alt && !Ctrl)
                             {
                                 if (down)
                                 {
                                     bool back = Shift;
                                     altTab = true; altUsed = true;
-                                    App.UI(delegate { OverviewWindow.Open(true, back); });
+                                    Fast(delegate { OverviewWindow.Open(true, back); });
                                 }
                                 return new IntPtr(1);
                             }
@@ -131,7 +146,7 @@ namespace Prisma
                             {
                                 Key key = vk == VK_ESC ? Key.Escape : vk == VK_RETURN ? Key.Enter : vk == VK_LEFT ? Key.Left : vk == VK_RIGHT ? Key.Right : vk == VK_UP ? Key.Up : Key.Down;
                                 if (key == Key.Escape || key == Key.Enter) altTab = false;
-                                App.UI(delegate { OverviewWindow.HoldKey(key, false); });
+                                Fast(delegate { OverviewWindow.HoldKey(key, false); });
                             }
                             return new IntPtr(1);
                         }

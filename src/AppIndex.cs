@@ -36,16 +36,22 @@ namespace Prisma
 
         public static void Refresh()
         {
+            // primeira vez: a lista salva da ultima execucao entra na hora (a busca ja acha apps logo ao iniciar),
+            // e o indice de verdade e refeito em segundo plano logo em seguida
+            if (Apps.Count == 0 && Loaded == DateTime.MinValue) LoadCache();
             if (Interlocked.Exchange(ref loading, 1) == 1) return;
             var t = new Thread(delegate()
             {
                 try
                 {
+                    var sw = Stopwatch.StartNew();
                     var apps = LoadApps();
                     var projects = LoadProjects();
                     Apps = apps;
                     Projects = projects;
                     Loaded = DateTime.Now;
+                    Log.Write("indice: " + apps.Count + " apps, " + projects.Count + " projetos em " + sw.ElapsedMilliseconds + " ms");
+                    SaveCache(apps, projects);
                     var h = Ready;
                     if (h != null) App.UI(h);
                 }
@@ -55,6 +61,56 @@ namespace Prisma
             t.IsBackground = true;
             t.SetApartmentState(ApartmentState.STA);
             t.Start();
+        }
+
+        // ---------------------------------------------------------------- cache em disco (apps.cache, texto separado por tab)
+        static string CachePath { get { return Path.Combine(Config.Dir, "apps.cache"); } }
+
+        static string Clean(string s) { return (s ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' '); }
+        static string OrNull(string s) { return string.IsNullOrEmpty(s) ? null : s; }
+
+        static void LoadCache()
+        {
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                string p = CachePath;
+                if (!File.Exists(p)) return;
+                var apps = new List<AppEntry>();
+                var projects = new List<Project>();
+                foreach (var line in File.ReadAllLines(p))
+                {
+                    var f = line.Split('\t');
+                    if (f.Length == 5 && f[0] == "A" && f[1].Length > 0 && f[2].Length > 0)
+                        apps.Add(new AppEntry { Name = f[1], Parsing = f[2], Exe = OrNull(f[3]), Aumid = OrNull(f[4]) });
+                    else if (f.Length == 5 && f[0] == "P" && f[2].Length > 0)
+                    {
+                        long ticks;
+                        long.TryParse(f[4], out ticks);
+                        projects.Add(new Project { Name = f[1], Path = f[2], Kind = f[3], Modified = ticks > 0 ? new DateTime(ticks) : DateTime.MinValue });
+                    }
+                }
+                if (Apps.Count == 0) Apps = apps;
+                if (Projects.Count == 0) Projects = projects;
+                Log.Write("indice: cache com " + apps.Count + " apps em " + sw.Elapsed.TotalMilliseconds.ToString("0.0") + " ms");
+            }
+            catch (Exception ex) { Log.Write("indice cache: " + ex.Message); }
+        }
+
+        static void SaveCache(List<AppEntry> apps, List<Project> projects)
+        {
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                foreach (var a in apps) sb.Append("A\t").Append(Clean(a.Name)).Append('\t').Append(Clean(a.Parsing)).Append('\t').Append(Clean(a.Exe)).Append('\t').Append(Clean(a.Aumid)).Append('\n');
+                foreach (var p in projects) sb.Append("P\t").Append(Clean(p.Name)).Append('\t').Append(Clean(p.Path)).Append('\t').Append(Clean(p.Kind)).Append('\t').Append(p.Modified.Ticks).Append('\n');
+                Directory.CreateDirectory(Config.Dir);
+                string tmp = CachePath + ".tmp";
+                File.WriteAllText(tmp, sb.ToString());
+                if (File.Exists(CachePath)) File.Delete(CachePath);
+                File.Move(tmp, CachePath);
+            }
+            catch (Exception ex) { Log.Write("indice cache salvar: " + ex.Message); }
         }
 
         static List<AppEntry> LoadApps()
