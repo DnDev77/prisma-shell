@@ -81,6 +81,11 @@ namespace Prisma
         public bool NightLight { get; set; }       // luz noturna (rampa de gama do Prisma)
         public int NightLightLevel { get; set; }   // 0..100, intensidade do tom quente
         public bool NightLightAuto { get; set; }   // liga sozinha das 19h as 7h
+        public string IslandStyle { get; set; }    // notch, pill, glass, neon, minimal, tint (IslandStyles.cs)
+        public string IslandSize { get; set; }     // compact, normal, large
+        public bool IslandHover { get; set; }      // abre ao passar o mouse (desligado: so ao clicar)
+        public string IslandToastTime { get; set; } // short, normal, long
+        public List<string> IslandOff { get; set; } // atividades ao vivo desligadas (volume, battery, audio, caps...)
 
         public Settings()
         {
@@ -138,6 +143,11 @@ namespace Prisma
             NightLight = false;
             NightLightLevel = 45;
             NightLightAuto = false;
+            IslandStyle = "notch";
+            IslandSize = "normal";
+            IslandHover = true;
+            IslandToastTime = "normal";
+            IslandOff = new List<string>();
         }
     }
 
@@ -181,6 +191,7 @@ namespace Prisma
                         if (s.AutoPinSeen == null) s.AutoPinSeen = new List<string>();
                         if (s.MutedBanners == null) s.MutedBanners = new List<string>();
                         if (s.Snippets == null) s.Snippets = new List<string>();
+                        if (s.IslandOff == null) s.IslandOff = new List<string>();
                         if (s.HomeWidgets == null) s.HomeWidgets = new Settings().HomeWidgets;
                         if (s.WorldClocks == null) s.WorldClocks = new Settings().WorldClocks;
                         if (string.IsNullOrEmpty(s.OllamaModel)) s.OllamaModel = "llama3.2";
