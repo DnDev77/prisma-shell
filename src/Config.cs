@@ -74,6 +74,11 @@ namespace Prisma
         public string CountdownLabel { get; set; }
         public string CountdownDate { get; set; }  // yyyy-MM-dd HH:mm
         public string GitRepo { get; set; }        // pasta do projeto do widget Git
+        public string IslandStyle { get; set; }    // notch, pill, glass, neon, minimal, tint (IslandStyles.cs)
+        public string IslandSize { get; set; }     // compact, normal, large
+        public bool IslandHover { get; set; }      // abre ao passar o mouse (desligado: so ao clicar)
+        public string IslandToastTime { get; set; } // short, normal, long
+        public List<string> IslandOff { get; set; } // atividades ao vivo desligadas (volume, battery, audio, caps...)
 
         public Settings()
         {
@@ -124,6 +129,11 @@ namespace Prisma
             CountdownLabel = "";
             CountdownDate = "";
             GitRepo = "";
+            IslandStyle = "notch";
+            IslandSize = "normal";
+            IslandHover = true;
+            IslandToastTime = "normal";
+            IslandOff = new List<string>();
         }
     }
 

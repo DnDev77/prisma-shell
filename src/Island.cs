@@ -28,17 +28,27 @@ namespace Prisma
     public class Island : Window
     {
         public static Island Instance;
-        enum Mode { Idle, Live, Agent, Expanded, Toast }
+        enum Mode { Idle, Live, Agent, Expanded, Toast, Activity }
 
         const double W = 780, H = 250, EW = 640, EH = 186;
-        const double IS = 0.88;        // a Ilha inteira um pouco menor (escala a partir do topo central)
-        const double IdleW = 64, IdleH = 21;
+        double isc = 0.88;             // escala da Ilha inteira a partir do topo central (tamanho em Personalizar)
+        double idleW = 64, idleH = 21;
+        double gap;                    // estilos flutuantes descolam do topo
+        string style = "notch";
         Mode mode = Mode.Idle;
-        double curW = IdleW, curH = IdleH, vW, vH, goalW = IdleW, goalH = IdleH, toastW = 470, toastH = 74;
+        double curW = 64, curH = 21, vW, vH, goalW = 64, goalH = 21, toastW = 470, toastH = 74;
         readonly Canvas root = new Canvas();
-        readonly Path shape = new Path();
+        readonly Path shape = new Path(), gloss = new Path { IsHitTestVisible = false }, grain = new Path { IsHitTestVisible = false };
         readonly Canvas clipHost = new Canvas();
-        readonly Grid live = new Grid(), agentLive = new Grid(), expanded = new Grid(), toast = new Grid(), idleView = new Grid();
+        readonly Grid live = new Grid(), agentLive = new Grid(), expanded = new Grid(), toast = new Grid(), idleView = new Grid(), act = new Grid();
+        IslandActivity actShown, flash;
+        DispatcherTimer flashTimer;
+        FrameworkElement idleCube, idleLine;
+        DockPanel liveText;
+        TextBlock liveTitle, liveSub, mElapsed, mTotal;
+        DateTime peekUntil = DateTime.MinValue, mediaSeenAt;
+        string lastMediaKey;
+        MediaState mediaSeen;
         FrameworkElement shown;
         double scale = 1;
         RECT monitor;
@@ -88,15 +98,11 @@ namespace Prisma
             UseLayoutRounding = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
 
-            var fill = new LinearGradientBrush(Theme.C(0x000000, 252), Theme.C(0x0B0A10, 250), 90);
-            fill.Freeze();
-            shape.Fill = fill;
-            shape.Stroke = Theme.B(0xFFFFFF, 20);
-            shape.StrokeThickness = 1;
-            shape.Effect = Ui.Shadow(26, 6, 0.5);
+            // forma, brilho e granulado: a pintura vem do estilo (ApplyStyle)
             root.Children.Add(shape);
+            root.Children.Add(grain);
+            root.Children.Add(gloss);
             root.Children.Add(clipHost);
-            root.RenderTransform = new ScaleTransform(IS, IS, W / 2, 0);
             Content = root;
 
             BuildLive();
@@ -104,7 +110,16 @@ namespace Prisma
             BuildExpanded();
             BuildToast();
             BuildIdle();
-            foreach (var v in new FrameworkElement[] { live, agentLive, expanded, toast, idleView }) { v.Opacity = 0; v.Visibility = Visibility.Collapsed; clipHost.Children.Add(v); }
+            BuildActivity();
+            foreach (var v in new FrameworkElement[] { live, agentLive, expanded, toast, idleView, act }) { v.Opacity = 0; v.Visibility = Visibility.Collapsed; clipHost.Children.Add(v); }
+            // modo "so ao clicar": o clique na pilula abre
+            root.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (Config.S.IslandHover || mode == Mode.Expanded || mode == Mode.Toast) return;
+                e.Handled = true;
+                PickTab(false);
+                Expand(false);
+            };
 
             DragEnter += delegate(object s, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) { tab = 2; ShowTab(); Expand(false); } };
             DragOver += delegate(object s, DragEventArgs e) { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; leftAt = DateTime.MaxValue; };
@@ -126,7 +141,12 @@ namespace Prisma
                 WindowTracker.Changed += Raise;
             };
             poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
-            poll.Tick += delegate { Poll(); if (++pollCount % 14 == 0) Raise(); };
+            poll.Tick += delegate
+            {
+                IslandActivities.Tick(pollCount);
+                Poll();
+                if (++pollCount % 14 == 0) { Raise(); Second(); }
+            };
             poll.Start();
             eqTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
             eqTimer.Tick += delegate { Equalizer(); };
@@ -151,9 +171,11 @@ namespace Prisma
             };
             Agents.CommandDone += OnCommandDone;
             Modes.Changed += delegate { if (modeLabel != null) modeLabel.Text = Modes.Quiet ? "Sair do jogo" : "Jogo"; };
+            ApplyStyle();
             ApplyConfig();
             Frame(true);
             FitHeight();
+            if (!App.RenderOnly) IslandActivities.Start();
         }
 
         public void ApplyConfig()
@@ -161,6 +183,35 @@ namespace Prisma
             if (App.RenderOnly) return;
             if (Config.S.Island && !fullscreen) { if (!IsVisible) Show(); }
             else if (IsVisible) Hide();
+        }
+
+        // estilo e tamanho (Personalizar > Ilha): troca a pintura e a forma na hora, sem recriar a janela
+        public void ApplyStyle()
+        {
+            style = IslandLook.Current;
+            isc = IslandLook.Scale();
+            gap = IslandLook.Floating(style) ? 8 : 0;
+            root.RenderTransform = new ScaleTransform(isc, isc, W / 2, 0);
+            shape.Fill = IslandLook.Fill(style);
+            shape.Stroke = IslandLook.Stroke(style);
+            shape.StrokeThickness = IslandLook.StrokeThickness(style);
+            shape.Effect = IslandLook.Effect(style);
+            gloss.Fill = IslandLook.Gloss(style);
+            grain.Fill = IslandLook.Grain(style);
+            gloss.Visibility = gloss.Fill != null ? Visibility.Visible : Visibility.Collapsed;
+            grain.Visibility = grain.Fill != null ? Visibility.Visible : Visibility.Collapsed;
+            bool minimal = style == "minimal";
+            idleW = minimal ? 52 : (IslandLook.Floating(style) ? 58 : 64);
+            idleH = minimal ? 8 : 21;
+            idleView.Width = idleW; idleView.Height = idleH;
+            idleCube.Visibility = minimal ? Visibility.Collapsed : Visibility.Visible;
+            idleLine.Visibility = minimal ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var r in eq) r.Fill = style == "tint" ? Theme.TextBrush : Theme.AccentLightBrush;   // contraste na Ilha tingida
+            if (mode == Mode.Idle) { goalW = idleW; goalH = idleH; }
+            foreach (FrameworkElement v in clipHost.Children) Canvas.SetTop(v, gap);
+            if (shown != null) Canvas.SetLeft(shown, (W - shown.Width) / 2);
+            Frame(false);
+            if (IsVisible) StartAnim(); else { curW = goalW; curH = goalH; FitHeight(); }
         }
 
         public void SetFullscreen(bool fs) { fullscreen = fs; ApplyConfig(); }
@@ -188,10 +239,113 @@ namespace Prisma
         // repouso: pilula pequena com o cubo do Prisma
         void BuildIdle()
         {
-            idleView.Width = IdleW; idleView.Height = IdleH;
+            idleView.Width = idleW; idleView.Height = idleH;
             var cube = new Image { Source = Assets.Mark(), Width = 15, Height = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 0, 0) };
             RenderOptions.SetBitmapScalingMode(cube, BitmapScalingMode.HighQuality);
+            idleCube = cube;
             idleView.Children.Add(cube);
+            // estilo Minima: so um traco claro no lugar do cubo
+            idleLine = new Border { Width = 18, Height = 2, CornerRadius = new CornerRadius(1), Background = Theme.B(0xFFFFFF, 80), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            idleView.Children.Add(idleLine);
+        }
+
+        // atividade ao vivo: [icone] titulo · detalhe ............ [valor]
+        void BuildActivity()
+        {
+            act.Height = 32;
+            act.Width = 300;
+        }
+
+        void FillActivity(IslandActivity a)
+        {
+            act.Children.Clear();
+            foreach (var el in new[] { a.Icon, a.Center, a.Right })
+                if (el != null && el.Parent is Panel) ((Panel)el.Parent).Children.Remove(el);
+            act.Width = a.Width;
+            var g = new Grid { Margin = new Thickness(13, 2, 16, 0) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            if (a.Icon != null)
+            {
+                a.Icon.VerticalAlignment = VerticalAlignment.Center;
+                a.Icon.Margin = new Thickness(0, 0, 9, 0);
+                g.Children.Add(a.Icon);
+            }
+            FrameworkElement mid = a.Center;
+            if (mid == null)
+            {
+                var title = Ui.Text(a.Title ?? "", 12, Theme.TextBrush, FontWeights.SemiBold);
+                var row = new DockPanel { LastChildFill = true };
+                if (!string.IsNullOrEmpty(a.Sub))
+                {
+                    title.MaxWidth = a.Width * 0.45;
+                    DockPanel.SetDock(title, System.Windows.Controls.Dock.Left);
+                    row.Children.Add(title);
+                    row.Children.Add(Ui.M(Ui.Text(a.Sub, 11.5, a.SubBrush ?? Theme.SubBrush, FontWeights.Medium), 7, 0, 0, 0));
+                }
+                else row.Children.Add(title);
+                mid = row;
+            }
+            mid.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(mid, 1);
+            g.Children.Add(mid);
+            if (a.Right != null)
+            {
+                a.Right.VerticalAlignment = VerticalAlignment.Center;
+                a.Right.Margin = new Thickness(10, 0, 0, 0);
+                Grid.SetColumn(a.Right, 2);
+                g.Children.Add(a.Right);
+            }
+            act.Children.Add(g);
+        }
+
+        // aviso rapido ao vivo (volume, caps lock, copiado...): some sozinho e a Ilha volta ao que estava
+        public void Flash(IslandActivity a)
+        {
+            if (a == null || fullscreen || (!IsVisible && !App.RenderOnly)) return;
+            if (mode == Mode.Expanded || mode == Mode.Toast) return;
+            bool same = mode == Mode.Activity && actShown != null && actShown.Key == a.Key;
+            flash = a;
+            if (same)
+            {
+                actShown = a;
+                FillActivity(a);
+                if (goalW != a.Width) { goalW = a.Width; Canvas.SetLeft(act, (W - act.Width) / 2); StartAnim(); }
+            }
+            else SetMode(Mode.Activity);
+            if (flashTimer == null)
+            {
+                flashTimer = new DispatcherTimer();
+                flashTimer.Tick += delegate
+                {
+                    flashTimer.Stop();
+                    flash = null;
+                    if (mode == Mode.Activity) SetMode(RestMode());
+                };
+            }
+            flashTimer.Stop();
+            flashTimer.Interval = TimeSpan.FromMilliseconds(a.Ms);
+            flashTimer.Start();
+        }
+
+        // 1x por segundo: atividades persistentes, fim da previa da musica e o progresso da midia aberta
+        void Second()
+        {
+            if (!IsVisible) return;   // inclui o --render-ui: as capturas nao podem mudar de modo no meio
+            if (peekUntil != DateTime.MinValue && DateTime.Now > peekUntil)
+            {
+                peekUntil = DateTime.MinValue;
+                if (mode == Mode.Live) SetMode(Mode.Live);
+            }
+            if (mode == Mode.Activity && actShown != null && actShown.Refresh != null && flash == null)
+            {
+                string before = actShown.Title;
+                actShown.Refresh();
+                if (actShown.Title != before) FillActivity(actShown);
+            }
+            Settle();
+            if (mode == Mode.Expanded && tab == 0) UpdateProgress();
         }
 
         void BuildLive()
@@ -207,7 +361,22 @@ namespace Prisma
                 bars.Children.Add(r);
             }
             live.Children.Add(bars);
+            // previa da faixa nova: titulo e artista aparecem por alguns segundos
+            liveTitle = Ui.Text("", 12, Theme.TextBrush, FontWeights.SemiBold);
+            liveSub = Ui.Text("", 11.5, Theme.SubBrush, FontWeights.Medium);
+            liveTitle.MaxWidth = 168;
+            liveText = new DockPanel { Width = 274 };
+            DockPanel.SetDock(liveTitle, System.Windows.Controls.Dock.Left);
+            liveText.Children.Add(liveTitle);
+            liveText.Children.Add(Ui.M(liveSub, 7, 0, 0, 0));
+            liveText.VerticalAlignment = VerticalAlignment.Center;
+            liveText.HorizontalAlignment = HorizontalAlignment.Left;
+            liveText.Margin = new Thickness(46, 2, 60, 0);
+            liveText.Opacity = 0;
+            live.Children.Add(liveText);
         }
+
+        bool Peeking { get { return peekUntil != DateTime.MinValue && DateTime.Now < peekUntil; } }
 
         void BuildAgentLive()
         {
@@ -265,15 +434,23 @@ namespace Prisma
             var mcol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0) };
             mTitle = Ui.Text("Nada tocando", 15, Theme.TextBrush, FontWeights.SemiBold);
             mArtist = Ui.Text("Spotify, YouTube, qualquer player", 12, Theme.SubBrush, FontWeights.Medium);
-            var track = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Theme.B(0xFFFFFF, 34), Margin = new Thickness(0, 12, 0, 10) };
+            var track = new Border { Width = 172, HorizontalAlignment = HorizontalAlignment.Left, Height = 4, CornerRadius = new CornerRadius(2), Background = Theme.B(0xFFFFFF, 34), Margin = new Thickness(0, 11, 0, 3) };
             progressFill = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Theme.TextBrush, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
             track.Child = progressFill;
+            var times = new Grid { Width = 172, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 3) };
+            mElapsed = Ui.Text("", 10, Theme.WeakBrush, FontWeights.SemiBold);
+            mTotal = Ui.Text("", 10, Theme.WeakBrush, FontWeights.SemiBold);
+            mTotal.HorizontalAlignment = HorizontalAlignment.Right;
+            System.Windows.Documents.Typography.SetNumeralAlignment(mElapsed, FontNumeralAlignment.Tabular);
+            System.Windows.Documents.Typography.SetNumeralAlignment(mTotal, FontNumeralAlignment.Tabular);
+            times.Children.Add(mElapsed);
+            times.Children.Add(mTotal);
             playGlyph = Ui.Glyph("\uE768", 20, Theme.TextBrush);
             var controls = Ui.Row(
                 CtrlBtn(Ui.Glyph("\uE892", 15, Theme.TextBrush), delegate { Media.Previous(); }),
                 Ui.M(CtrlBtn(playGlyph, delegate { Media.PlayPause(); }), 10, 0, 10, 0),
                 CtrlBtn(Ui.Glyph("\uE893", 15, Theme.TextBrush), delegate { Media.Next(); }));
-            mcol.Children.Add(mTitle); mcol.Children.Add(mArtist); mcol.Children.Add(track); mcol.Children.Add(controls);
+            mcol.Children.Add(mTitle); mcol.Children.Add(mArtist); mcol.Children.Add(track); mcol.Children.Add(times); mcol.Children.Add(controls);
             Grid.SetColumn(mcol, 1);
             media.Children.Add(mcol);
             homeTab.Children.Add(media);
@@ -496,6 +673,34 @@ namespace Prisma
             return Detach();
         }
 
+        // usado pelo --render-ui: "idle", "live", "peek"
+        public FrameworkElement SnapState(string what)
+        {
+            if (what == "peek") { liveTitle.Text = Media.Current != null ? Media.Current.Title : ""; liveSub.Text = Media.Current != null ? Media.Current.Artist : ""; peekUntil = DateTime.Now.AddMinutes(5); }
+            if (what == "live" || what == "peek") { OnMedia(); SetMode(Mode.Live); }
+            else SetMode(Mode.Idle);
+            return SnapNow();
+        }
+
+        public FrameworkElement SnapFlash(IslandActivity a)
+        {
+            Flash(a);
+            if (flashTimer != null) flashTimer.Stop();
+            return SnapNow();
+        }
+
+        public FrameworkElement SnapExpanded(int which) { return SnapContent(which); }
+
+        FrameworkElement SnapNow()
+        {
+            curW = goalW; curH = goalH;
+            Frame(false);
+            if (shown != null) { shown.BeginAnimation(OpacityProperty, null); shown.Opacity = 1; }
+            liveText.BeginAnimation(OpacityProperty, null);
+            liveText.Opacity = Peeking ? 1 : 0;
+            return Detach();
+        }
+
         FrameworkElement Detach()
         {
             var c = (FrameworkElement)Content;
@@ -516,6 +721,7 @@ namespace Prisma
         Mode RestMode()
         {
             if (Agents.Busy) return Mode.Agent;
+            if (IslandActivities.Persistent() != null) return Mode.Activity;
             if (Media.Current != null && Media.Current.Playing) return Mode.Live;
             return Mode.Idle;
         }
@@ -523,20 +729,35 @@ namespace Prisma
         public void Collapse()
         {
             if (mode == Mode.Toast) return;
+            flash = null;
+            if (flashTimer != null) flashTimer.Stop();
             SetMode(RestMode());
         }
 
         void Settle()
         {
             if (mode == Mode.Expanded || mode == Mode.Toast) return;
+            if (flash != null) return;   // aviso rapido na tela: o timer dele devolve a Ilha
             var m = RestMode();
             if (m != mode) SetMode(m);
             else if (m == Mode.Agent) UpdateAgentLive();
+            else if (m == Mode.Activity && IslandActivities.Persistent() != actShown) SetMode(Mode.Activity);
+        }
+
+        // aba que abre ao passar o mouse/clicar, conforme o que a Ilha mostra
+        void PickTab(bool dragging)
+        {
+            if (dragging) { tab = 2; ShowTab(); }
+            else if (mode == Mode.Agent) { tab = 1; ShowTab(); }
+            else if (tab == 2 && Shelf.Count == 0) { tab = 0; ShowTab(); }
         }
 
         public void ShowToast(string title, string sub, string glyph, bool spark, int seconds, double width, params ToastButton[] buttons)
         {
             if (!IsVisible && !App.RenderOnly) return;
+            if (seconds < 40) seconds = IslandLook.ToastSeconds(seconds);   // pedidos de permissao (40 s) nao mudam
+            flash = null;
+            if (flashTimer != null) flashTimer.Stop();
             toastTitle.Text = title;
             toastSub.Text = sub;
             toastSub.FontFamily = Theme.Font;
@@ -723,12 +944,30 @@ namespace Prisma
 
         void SetMode(Mode m)
         {
+            if (m == Mode.Activity)
+            {
+                var a = flash ?? IslandActivities.Persistent();
+                if (a == null) m = Media.Current != null && Media.Current.Playing ? Mode.Live : Mode.Idle;
+                else
+                {
+                    bool swap = shown == act && actShown != a;
+                    actShown = a;
+                    FillActivity(a);
+                    if (swap) { act.BeginAnimation(OpacityProperty, null); act.Opacity = 0; }   // troca de uma atividade para outra: entra com fade
+                }
+            }
             mode = m;
             FrameworkElement view = null;
             switch (m)
             {
-                case Mode.Idle: goalW = IdleW; goalH = IdleH; view = idleView; break;
-                case Mode.Live: goalW = 250; goalH = 32; view = live; break;
+                case Mode.Idle: goalW = idleW; goalH = idleH; view = idleView; break;
+                case Mode.Live:
+                    bool peek = Peeking && IslandLook.On("peek");
+                    live.Width = peek ? 380 : 250;
+                    goalW = live.Width; goalH = 32; view = live;
+                    liveText.BeginAnimation(OpacityProperty, Ui.Anim(peek ? 1 : 0, peek ? 260 : 120, Ui.EaseOut));
+                    break;
+                case Mode.Activity: goalW = actShown.Width; goalH = 32; view = act; break;
                 case Mode.Agent: goalW = 320; goalH = 32; view = agentLive; UpdateAgentLive(); break;
                 case Mode.Expanded: goalW = EW; goalH = EH; view = expanded; break;
                 case Mode.Toast: goalW = toastW; goalH = toastH; view = toast; break;
@@ -745,10 +984,10 @@ namespace Prisma
             {
                 view.Visibility = Visibility.Visible;
                 var a = Ui.Anim(1, 220, Ui.EaseOut);
-                a.BeginTime = TimeSpan.FromMilliseconds(m == Mode.Live || m == Mode.Agent ? 120 : 70);
+                a.BeginTime = TimeSpan.FromMilliseconds(m == Mode.Live || m == Mode.Agent || m == Mode.Activity ? 120 : 70);
                 view.BeginAnimation(OpacityProperty, a);
                 Canvas.SetLeft(view, (W - view.Width) / 2);
-                Canvas.SetTop(view, 0);
+                Canvas.SetTop(view, gap);
             }
             eqTimer.IsEnabled = m == Mode.Live;
             StartAnim();
@@ -781,23 +1020,63 @@ namespace Prisma
         // parada, ela fica so da altura da forma + sombra, em vez dos 250 px
         void FitHeight()
         {
-            double want = Math.Ceiling(Math.Max(curH, goalH) * IS + 40);
+            double want = Math.Ceiling((Math.Max(curH, goalH) + gap) * isc + 40);
             if (want < H && Math.Abs(Height - want) > 0.5) Height = want;
         }
 
         void Frame(bool first)
         {
             double w = Math.Max(20, curW), h = Math.Max(4, curH);
-            double r = Math.Min(28, h / 2), ear = Math.Min(10, h / 3);
-            var geo = Ui.NotchGeometry(w + ear * 2, h, r, ear);
+            Geometry geo;
+            double left;
+            if (IslandLook.Floating(style))
+            {
+                // pilula solta: retangulo bem arredondado, sem as "orelhas" do notch
+                double r = Math.Min(30, h / 2);
+                geo = new RectangleGeometry(new Rect(0, 0, w, h), r, r);
+                geo.Freeze();
+                left = (W - w) / 2;
+            }
+            else
+            {
+                double r = Math.Min(28, h / 2), ear = Math.Min(10, h / 3);
+                geo = NotchOpen(w + ear * 2, h, r, ear);
+                left = (W - w) / 2 - ear;
+            }
             shape.Data = geo;
-            double left = (W - w) / 2 - ear;
             Canvas.SetLeft(shape, left);
-            Canvas.SetTop(shape, 0);
-            var clip = Ui.NotchGeometry(w + ear * 2, h, r, ear).Clone();
-            clip.Transform = new TranslateTransform(left, 0);
+            Canvas.SetTop(shape, gap);
+            foreach (var p in new[] { gloss, grain })
+            {
+                if (p.Visibility != Visibility.Visible) continue;
+                p.Data = geo;
+                Canvas.SetLeft(p, left);
+                Canvas.SetTop(p, gap);
+            }
+            var clip = geo.Clone();
+            clip.Transform = new TranslateTransform(left, gap);
             clipHost.Clip = clip;
             clipHost.Width = W; clipHost.Height = H;
+        }
+
+        // mesmo desenho do Ui.NotchGeometry, mas sem fechar a figura: a borda nao passa pela beira de cima da tela
+        // (no estilo Neon o halo virava uma linha no topo). O preenchimento fecha sozinho.
+        static Geometry NotchOpen(double w, double h, double r, double ear)
+        {
+            var g = new StreamGeometry();
+            using (var c = g.Open())
+            {
+                c.BeginFigure(new Point(0, 0), true, false);
+                c.ArcTo(new Point(ear, ear), new Size(ear, ear), 0, false, SweepDirection.Clockwise, true, false);
+                c.LineTo(new Point(ear, h - r), true, false);
+                c.ArcTo(new Point(ear + r, h), new Size(r, r), 0, false, SweepDirection.Counterclockwise, true, false);
+                c.LineTo(new Point(w - ear - r, h), true, false);
+                c.ArcTo(new Point(w - ear, h - r), new Size(r, r), 0, false, SweepDirection.Counterclockwise, true, false);
+                c.LineTo(new Point(w - ear, ear), true, false);
+                c.ArcTo(new Point(w, 0), new Size(ear, ear), 0, false, SweepDirection.Clockwise, true, false);
+            }
+            g.Freeze();
+            return g;
         }
 
         // ------------------------------------------------------------ mouse / hover
@@ -807,7 +1086,7 @@ namespace Prisma
             POINT p;
             Native.GetCursorPos(out p);
             double x = p.X / scale - Left, y = p.Y / scale - Top;
-            double cw = curW * IS, ch = curH * IS;
+            double cw = curW * isc, ch = (curH + gap) * isc;
             bool dragging = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
             double half = Math.Max(cw, 140) / 2 + 14;
             bool inside = x >= W / 2 - half && x <= W / 2 + half && y >= -2 && y <= ch + 14;
@@ -817,11 +1096,10 @@ namespace Prisma
             if (mode == Mode.Toast) return;
             if (mode != Mode.Expanded)
             {
-                if (trigger)
+                // "so ao clicar": arrastar arquivo ate o topo ainda abre a bandeja
+                if (trigger && (Config.S.IslandHover || (dragging && topEdge)))
                 {
-                    if (dragging) { tab = 2; ShowTab(); }
-                    else if (mode == Mode.Agent) { tab = 1; ShowTab(); }
-                    else if (tab == 2 && Shelf.Count == 0) { tab = 0; ShowTab(); }
+                    PickTab(dragging);
                     Expand(false);
                 }
                 return;
@@ -869,21 +1147,70 @@ namespace Prisma
                 artBig.Background = Theme.B(0xFFFFFF, 24);
                 artBig.Child = Ui.Glyph("\uE8D6", 30, Theme.WeakBrush);
                 progressFill.Width = 0;
+                mElapsed.Text = mTotal.Text = "";
                 playGlyph.Text = "\uE768";
+                lastMediaKey = null;
                 Settle();
                 return;
             }
             mTitle.Text = m.Title;
             mArtist.Text = m.Artist;
             playGlyph.Text = m.Playing ? "\uE769" : "\uE768";
-            if (m.Art != null)
+            string key = m.Title + "|" + m.Artist;
+            if (key != lastMediaKey)
+            {
+                lastMediaKey = key;
+                if (m.Art != null)
+                {
+                    var ib = new ImageBrush(m.Art) { Stretch = Stretch.UniformToFill };
+                    ib.Freeze();
+                    artBig.Background = ib; artBig.Child = null;
+                    artSmall.Background = ib;
+                }
+                else
+                {
+                    // faixa sem capa: nao fica com a capa da musica anterior
+                    artBig.Background = Theme.B(0xFFFFFF, 24);
+                    artBig.Child = Ui.Glyph("\uE8D6", 30, Theme.WeakBrush);
+                    artSmall.Background = Theme.B(0xFFFFFF, 30);
+                }
+                // faixa nova tocando: a Ilha mostra titulo e artista por alguns segundos
+                if (m.Playing && IslandLook.On("peek") && !App.RenderOnly)
+                {
+                    liveTitle.Text = m.Title;
+                    liveSub.Text = m.Artist;
+                    peekUntil = DateTime.Now.AddSeconds(4.5);
+                    if (mode == Mode.Live) SetMode(Mode.Live);
+                }
+            }
+            else if (m.Art != null && artSmall.Background is SolidColorBrush)
             {
                 var ib = new ImageBrush(m.Art) { Stretch = Stretch.UniformToFill };
+                ib.Freeze();
                 artBig.Background = ib; artBig.Child = null;
                 artSmall.Background = ib;
             }
-            progressFill.Width = m.Duration > 0 ? Math.Max(0, Math.Min(1, m.Position / m.Duration)) * 172 : 0;
+            UpdateProgress();
             Settle();
+        }
+
+        // progresso da faixa: o Windows so manda a posicao de vez em quando, entao estima entre um aviso e outro
+        void UpdateProgress()
+        {
+            var m = Media.Current;
+            if (m == null || m.Duration <= 0) { progressFill.Width = 0; mElapsed.Text = mTotal.Text = ""; return; }
+            if (!ReferenceEquals(m, mediaSeen)) { mediaSeen = m; mediaSeenAt = DateTime.Now; }
+            double pos = m.Position + (m.Playing ? (DateTime.Now - mediaSeenAt).TotalSeconds : 0);
+            pos = Math.Max(0, Math.Min(m.Duration, pos));
+            progressFill.Width = pos / m.Duration * 172;
+            mElapsed.Text = Clock(pos);
+            mTotal.Text = "-" + Clock(m.Duration - pos);
+        }
+
+        static string Clock(double s)
+        {
+            int t = (int)Math.Round(s);
+            return t >= 3600 ? (t / 3600) + ":" + (t / 60 % 60).ToString("00") + ":" + (t % 60).ToString("00") : (t / 60) + ":" + (t % 60).ToString("00");
         }
 
         // ------------------------------------------------------------ copiados

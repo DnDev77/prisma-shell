@@ -84,6 +84,7 @@ namespace Prisma
             while (AppIndex.Loaded == DateTime.MinValue && DateTime.Now < until) Pump(200);
             Pump(1200);
             Fake();
+            if (IslandShots.Only) { IslandShots.Run(dir, Save); return; }
             Save(SearchWindow.SnapContent(""), 800, 600, Path.Combine(dir, "search-empty.png"));
             Save(SearchWindow.SnapContent("vs"), 800, 600, Path.Combine(dir, "search-vs.png"));
             Save(new Island().SnapContent(0), 780, 250, Path.Combine(dir, "island.png"));
@@ -103,6 +104,7 @@ namespace Prisma
             Save(new Island().SnapCommand(new CommandResult { Command = "npm run build", Dir = @"D:\projects\orbit-api", Exit = 0, Seconds = 94 }), 780, 120, Path.Combine(dir, "island-command.png"));
             Save(new Island().SnapCommand(new CommandResult { Command = "dotnet test", Dir = @"D:\projects\game-jam", Exit = 1, Seconds = 41 }), 780, 120, Path.Combine(dir, "island-command-fail.png"));
             Save(CustomizeWindow.SnapContent("Inicialização"), 1152, 732, Path.Combine(dir, "customize-startup.png"));
+            IslandShots.Run(dir, Save);
             try { WindowTracker.Refresh(); } catch { }
             RECT wk; RECT mn = Native.PrimaryMonitor(out wk);
             Save(OverviewWindow.SnapContent(), mn.Width / App.Scale, mn.Height / App.Scale, Path.Combine(dir, "overview.png"));
