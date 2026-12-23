@@ -74,6 +74,9 @@ namespace Prisma
         public string CountdownLabel { get; set; }
         public string CountdownDate { get; set; }  // yyyy-MM-dd HH:mm
         public string GitRepo { get; set; }        // pasta do projeto do widget Git
+        public string DockStyle { get; set; }      // glass, compact, floating, solid, light, accent
+        public string DockIndicator { get; set; }  // dot, bar, none (app aberto)
+        public string DockCorners { get; set; }    // "" (o estilo decide), pill, soft, square
 
         public Settings()
         {
@@ -124,6 +127,9 @@ namespace Prisma
             CountdownLabel = "";
             CountdownDate = "";
             GitRepo = "";
+            DockStyle = "glass";
+            DockIndicator = "dot";
+            DockCorners = "";
         }
     }
 
@@ -178,7 +184,7 @@ namespace Prisma
             catch (Exception ex) { Log.Write("config load: " + ex.Message); }
         }
 
-        public static void Save() { Save(S); }
+        public static void Save() { if (App.RenderOnly) return; Save(S); }  // --render-ui nunca grava (usa ajustes de exemplo)
 
         static void Save(Settings s)
         {

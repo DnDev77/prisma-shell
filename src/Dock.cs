@@ -26,7 +26,7 @@ namespace Prisma
         public List<AppWindow> Wins = new List<AppWindow>();
         public Grid Visual;
         public Image Icon;
-        public Ellipse Dot;
+        public Rectangle Dot;   // indicador de app aberto: ponto ou traco (retangulo de cantos redondos)
         public TranslateTransform Lift = new TranslateTransform();
         public double Size, Goal, X, RestCenter;
         public DockWidget Widget;
@@ -198,6 +198,7 @@ namespace Prisma
         // ------------------------------------------------------------ geometria / posicao
         public void Configure()
         {
+            ApplyLook();
             Geometry(Config.S.IconSize);
             RefreshGlass();
             Rebuild();
@@ -256,23 +257,47 @@ namespace Prisma
 
         public void RefreshGlass()
         {
-            if (realGlass)
+            // estilos sem desfoque (flutuante, solida) nao precisam do vidro nem do papel de parede
+            if (realGlass || !look.Blur)
             {
                 glass.Source = null;
                 glass.Visibility = Visibility.Collapsed;
-                tint.Background = Theme.B(0x0E0D14, 168);
+                tint.Background = look.Tint(realGlass || !look.Blur);
                 Layout();
                 return;
             }
             var img = Glass.Wallpaper(monitor.Width, monitor.Height);
             glass.Source = img;
+            glass.Visibility = Visibility.Visible;
             glass.Width = monitor.Width / scale;
             glass.Height = monitor.Height / scale;
             Canvas.SetLeft(glass, 0);
             Canvas.SetTop(glass, monitor.Top / scale - Top);
             if (img == null) tint.Background = Theme.B(0x16141D, 235);
-            else tint.Background = Theme.B(0x0E0D14, 120);
+            else tint.Background = look.Tint(false);
             Layout();
+        }
+
+        // ------------------------------------------------------------ estilo (Personalizar > Dock)
+        DockLook look = DockLook.For(null);
+        System.Windows.Media.Effects.DropShadowEffect iconShadow;
+
+        void ApplyLook()
+        {
+            look = DockLook.For(Config.S.DockStyle);
+            PadX = look.PadX; PadY = look.PadY; Gap = look.Gap; BottomMargin = look.Bottom;
+            // cantos de pilula: as pontas sao meio circulo, entao o primeiro e o ultimo icone precisam de mais respiro
+            if (look.RimBrush != null && DockLook.RadiusFor(look, Config.S.DockCorners) >= 0.45) PadX = Math.Max(PadX, PadY + 7);
+            shadow.Effect = look.PillShadow();
+            shadow.Visibility = shadow.Effect != null ? Visibility.Visible : Visibility.Collapsed;
+            grain.Visibility = look.Grain ? Visibility.Visible : Visibility.Collapsed;
+            sheen.Visibility = look.Sheen ? Visibility.Visible : Visibility.Collapsed;
+            rim.BorderBrush = look.RimBrush;
+            rim.Visibility = look.RimBrush != null ? Visibility.Visible : Visibility.Collapsed;
+            inner.Visibility = look.Inner ? Visibility.Visible : Visibility.Collapsed;
+            if (look.IconShadow && iconShadow == null) { iconShadow = Ui.Shadow(12, 3, 0.55); iconShadow.Freeze(); }
+            lastPillX = double.NaN; // forca refazer a geometria da pilula
+            SyncBackdrop();
         }
 
         // ------------------------------------------------------------ itens
@@ -332,7 +357,7 @@ namespace Prisma
         DockItem Separator()
         {
             var it = new DockItem { Kind = ItemKind.Separator };
-            it.Line = new Rectangle { Width = 1, Fill = Theme.B(0xFFFFFF, 46), IsHitTestVisible = false };
+            it.Line = new Rectangle { Width = 1, Fill = look.SepBrush, IsHitTestVisible = false };
             return it;
         }
 
@@ -344,7 +369,10 @@ namespace Prisma
             RenderOptions.SetBitmapScalingMode(it.Icon, BitmapScalingMode.HighQuality);
             it.Icon.RenderTransform = it.Lift;
             it.Visual.Children.Add(it.Icon);
-            it.Dot = new Ellipse { Width = 4.5, Height = 4.5, Fill = Theme.B(0xFFFFFF, 190), Opacity = 0, IsHitTestVisible = false };
+            bool bar = Config.S.DockIndicator == "bar";
+            it.Dot = new Rectangle { Width = bar ? 14 : 4.5, Height = bar ? 3 : 4.5, Fill = Theme.B(0xFFFFFF, 190), Opacity = 0, IsHitTestVisible = false };
+            it.Dot.RadiusX = it.Dot.RadiusY = it.Dot.Height / 2;
+            if (look.IconShadow) it.Icon.Effect = iconShadow;
             var self = it;
             it.Visual.MouseEnter += delegate { ShowLabel(self); };
             it.Visual.MouseLeave += delegate { HideLabel(); it.Icon.Opacity = 1; };
@@ -426,8 +454,8 @@ namespace Prisma
             foreach (var it in list.Where(i => i.Kind == ItemKind.App))
             {
                 bool active = it.Wins.Any(x => x.Hwnd == WindowTracker.Foreground);
-                it.Dot.Fill = active ? Theme.AccentLightBrush : Theme.B(0xFFFFFF, 170);
-                it.Dot.Opacity = it.Running ? 1 : 0;
+                it.Dot.Fill = active ? Theme.AccentLightBrush : look.DotBrush;
+                it.Dot.Opacity = it.Running && Config.S.DockIndicator != "none" ? 1 : 0;
                 if (it.Running && it.Lift.Y != 0 && it.Kind == ItemKind.App) it.Lift.BeginAnimation(TranslateTransform.YProperty, null);
             }
             if (changed && relayout) Layout();
@@ -508,7 +536,7 @@ namespace Prisma
             if (!animating) FitBand();
             pillX = Math.Round((WinW - pillW) / 2);
             pillY = WinH - BottomMargin - PillH;
-            double radius = Math.Round(PillH * 0.36);
+            double radius = Math.Round(PillH * DockLook.RadiusFor(look, Config.S.DockCorners));
 
             bool same = pillX == lastPillX && pillW == lastPillW && pillY == lastPillY && radius == pillRadius && glassTop.Equals(Canvas.GetTop(glass)) && !double.IsNaN(lastPillX);
             if (!same) PlacePill(radius);
@@ -550,8 +578,8 @@ namespace Prisma
                     it.Visual.Width = it.Visual.Height = it.Size;
                     Canvas.SetLeft(it.Visual, left);
                     Canvas.SetTop(it.Visual, pillY + PillH - PadY - it.Size);
-                    Canvas.SetLeft(it.Dot, left + it.Size / 2 - 2.25);
-                    Canvas.SetTop(it.Dot, pillY + PillH - 5.5);
+                    Canvas.SetLeft(it.Dot, left + it.Size / 2 - it.Dot.Width / 2);
+                    Canvas.SetTop(it.Dot, pillY + PillH - Math.Min(3.25, PadY * 0.5) - it.Dot.Height / 2);
                 }
                 else if (it.Kind == ItemKind.Widget)
                 {
@@ -997,7 +1025,7 @@ namespace Prisma
         void SyncBackdrop()
         {
             if (backdrop == null || !realGlass) return;
-            if (!IsVisible || pillW <= 0)
+            if (!IsVisible || pillW <= 0 || !look.Blur)
             {
                 if (backdrop.IsVisible) backdrop.Hide();
                 return;
@@ -1009,12 +1037,229 @@ namespace Prisma
             backdrop.Place(hwnd, x, y, w, h, (int)Math.Round(pillRadius * scale));
         }
 
+        // --render-ui: o Dock num estilo, recortado em volta da pilula, sobre o papel de parede (sem mostrar a janela).
+        // hoverAt >= 0 simula o cursor sobre o item de indice hoverAt (ampliacao).
+        public static FrameworkElement SnapContent(string style, string indicator, string corners, int hoverAt, out double w, out double h)
+        {
+            string os = Config.S.DockStyle, oi = Config.S.DockIndicator, oc = Config.S.DockCorners;
+            Config.S.DockStyle = style; Config.S.DockIndicator = indicator; Config.S.DockCorners = corners;
+            var prev = Instance;
+            var d = new DockWindow();
+            Instance = prev;
+            d.scale = App.Scale;
+            d.Configure();
+            // os 3 primeiros fixados "abertos" (o 2o em foco) para mostrar o indicador
+            int n = 0;
+            foreach (var it in d.list)
+            {
+                if (it.Kind != ItemKind.App || n >= 3) continue;
+                it.Dot.Opacity = indicator == "none" ? 0 : 1;
+                it.Dot.Fill = n == 1 ? Theme.AccentLightBrush : d.look.DotBrush;
+                n++;
+            }
+            if (hoverAt >= 0 && d.MaxS > d.S)
+            {
+                var icons = d.list.Where(i => i.IconLike).ToList();
+                double x = 0;
+                foreach (var it in d.list) { double iw = it.IconLike ? d.S : d.ItemWidth(it); it.RestCenter = x + iw / 2; x += iw + d.Gap; }
+                var target = icons[Math.Min(hoverAt, icons.Count - 1)];
+                double sigma = d.S * 1.35;
+                foreach (var it in icons)
+                {
+                    double dd = target.RestCenter - it.RestCenter;
+                    it.Size = d.S + (d.MaxS - d.S) * Math.Exp(-(dd * dd) / (2 * sigma * sigma));
+                }
+                d.Layout();
+            }
+            Config.S.DockStyle = os; Config.S.DockIndicator = oi; Config.S.DockCorners = oc;
+            d.bandShift.X = 0;
+            d.Content = null;
+            double margin = 70;
+            w = Math.Ceiling(d.pillW + margin * 2);
+            h = d.WinH;
+            var host = new Canvas { Width = w, Height = h, ClipToBounds = true };
+            var wall = Wallpapers.CurrentThumb((int)d.WinW);
+            if (wall != null)
+            {
+                // mesmo lugar do vidro (que e o papel de parede desfocado): o monitor inteiro
+                var bg = new Image { Source = wall, Width = d.monitor.Width / d.scale, Height = d.monitor.Height / d.scale, Stretch = Stretch.UniformToFill };
+                Canvas.SetLeft(bg, -(d.pillX - margin));
+                Canvas.SetTop(bg, d.monitor.Top / d.scale - d.Top);
+                host.Children.Add(bg);
+            }
+            Canvas.SetLeft(d.root, -(d.pillX - margin));
+            host.Children.Add(d.root);
+            d.Close();
+            return host;
+        }
+
         protected override void OnClosed(EventArgs e)
         {
             StopSliding();
             if (backdrop != null) { try { backdrop.Close(); } catch { } backdrop = null; }
             if (appBar != null) appBar.Remove();
             base.OnClosed(e);
+        }
+    }
+
+    // ------------------------------------------------------------------ estilos do Dock
+    // Cada estilo so muda medidas e pinceis; o desenho (pilula, vidro, itens) e o mesmo para todos.
+    public class DockLook
+    {
+        public string Id = "glass";
+        public double PadX = 10, PadY = 9, Gap = 7, Bottom = 8, Radius = 0.36;
+        public bool Blur = true, Grain = true, Sheen = true, Inner = true, IconShadow;
+        public uint TintRgb = 0x0E0D14;
+        public byte TintReal = 168, TintWall = 120;   // alfa sobre o desfoque real / sobre o papel de parede
+        public Brush RimBrush = Glass.Rim();
+        public Brush SepBrush = Theme.B(0xFFFFFF, 46);
+        public Brush DotBrush = Theme.B(0xFFFFFF, 170);
+        public double ShadowBlur = 34, ShadowDepth = 8, ShadowOpacity = 0.45;
+        public Color ShadowColor = Colors.Black;
+
+        public static readonly string[][] All =
+        {
+            new[] { "glass", "Vidro" },
+            new[] { "compact", "Compacta" },
+            new[] { "floating", "Flutuante" },
+            new[] { "solid", "Sólida" },
+            new[] { "light", "Vidro claro" },
+            new[] { "accent", "Destaque" },
+        };
+
+        public Brush Tint(bool real) { return Theme.B(TintRgb, real ? TintReal : TintWall); }
+
+        public System.Windows.Media.Effects.DropShadowEffect PillShadow()
+        {
+            if (ShadowOpacity <= 0) return null;
+            var e = Ui.Shadow(ShadowBlur, ShadowDepth, ShadowOpacity);
+            e.Color = ShadowColor;
+            e.Freeze();
+            return e;
+        }
+
+        public static double RadiusFor(DockLook l, string corners)
+        {
+            switch (corners ?? "")
+            {
+                case "pill": return 0.5;
+                case "soft": return 0.36;
+                case "square": return 0.2;
+                default: return l.Radius;
+            }
+        }
+
+        // borda especular tingida na cor de destaque (Glass.AccentRim e fixa no violeta)
+        static Brush AccentRim()
+        {
+            var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            uint hi = Theme.Mix(Theme.AccentLightRgb, 0xFFFFFF, 0.45);
+            g.GradientStops.Add(new GradientStop(Theme.C(hi, 235), 0));
+            g.GradientStops.Add(new GradientStop(Theme.C(Theme.AccentRgb, 120), 0.35));
+            g.GradientStops.Add(new GradientStop(Theme.C(Theme.AccentRgb, 90), 0.7));
+            g.GradientStops.Add(new GradientStop(Theme.C(Theme.AccentLightRgb, 200), 1));
+            g.Freeze();
+            return g;
+        }
+
+        public static DockLook For(string id)
+        {
+            var l = new DockLook();
+            switch (id ?? "")
+            {
+                case "compact":
+                    // mais justa: menos respiro em volta dos icones, sem textura
+                    l.Id = id; l.PadX = 6; l.PadY = 5; l.Gap = 4; l.Bottom = 6; l.Radius = 0.3;
+                    l.Grain = false; l.Inner = false; l.TintReal = 182; l.TintWall = 145;
+                    l.ShadowBlur = 24; l.ShadowDepth = 6; l.ShadowOpacity = 0.35;
+                    break;
+                case "floating":
+                    // so os icones, cada um com a propria sombra; o fundo invisivel ainda recebe o clique direito
+                    l.Id = id; l.PadX = 6; l.PadY = 7; l.Gap = 9; l.Bottom = 4;
+                    l.Blur = false; l.Grain = false; l.Sheen = false; l.Inner = false; l.IconShadow = true;
+                    l.TintRgb = 0x000000; l.TintReal = 1; l.TintWall = 1;
+                    l.RimBrush = null; l.ShadowOpacity = 0;
+                    l.SepBrush = Theme.B(0xFFFFFF, 90); l.DotBrush = Theme.B(0xFFFFFF, 225);
+                    break;
+                case "solid":
+                    // opaca, sem desfoque: a mais leve para a GPU
+                    l.Id = id; l.Blur = false; l.Grain = false; l.Inner = false;
+                    l.TintRgb = 0x141319; l.TintReal = 250; l.TintWall = 250;
+                    l.RimBrush = Theme.B(0xFFFFFF, 24);
+                    l.ShadowBlur = 30; l.ShadowDepth = 8; l.ShadowOpacity = 0.55;
+                    break;
+                case "light":
+                    // vidro mais claro e transparente, borda mais acesa
+                    l.Id = id; l.TintRgb = 0xFFFFFF; l.TintReal = 54; l.TintWall = 78;
+                    l.SepBrush = Theme.B(0xFFFFFF, 110); l.DotBrush = Theme.B(0xFFFFFF, 235);
+                    l.ShadowBlur = 30; l.ShadowDepth = 8; l.ShadowOpacity = 0.28;
+                    break;
+                case "accent":
+                    // vidro com borda e brilho na cor de destaque
+                    l.Id = id; l.TintRgb = Theme.Mix(0x0E0D14, Theme.AccentRgb, 0.16); l.TintReal = 172; l.TintWall = 130;
+                    l.RimBrush = AccentRim(); l.Inner = false;
+                    l.ShadowColor = Theme.Accent; l.ShadowBlur = 26; l.ShadowDepth = 0; l.ShadowOpacity = 0.6;
+                    l.DotBrush = Theme.B(Theme.Mix(Theme.AccentLightRgb, 0xFFFFFF, 0.5), 220);
+                    break;
+            }
+            return l;
+        }
+
+        // Veste uma borda com o estilo (miniaturas em Personalizar). h = altura da pilula.
+        public static void Dress(Border b, string id, double h)
+        {
+            var l = For(id);
+            b.CornerRadius = new CornerRadius(Math.Round(h * RadiusFor(l, Config.S.DockCorners)));
+            b.Background = l.Blur ? Theme.B(l.TintRgb, (byte)Math.Min(255, l.TintWall + 22)) : (l.TintReal <= 1 ? (Brush)Brushes.Transparent : l.Tint(true));
+            b.BorderBrush = l.RimBrush;
+            b.BorderThickness = new Thickness(l.RimBrush != null ? 1 : 0);
+            var fx = l.PillShadow();
+            if (fx != null) { fx = fx.Clone(); fx.BlurRadius = Math.Min(fx.BlurRadius, h * 0.7); fx.ShadowDepth = Math.Min(fx.ShadowDepth, h * 0.12); }
+            b.Effect = fx;
+        }
+
+        // Grade de miniaturas: um vidro em cima do papel de parede para cada estilo.
+        public static FrameworkElement Picker(ImageSource wall, Action changed)
+        {
+            var wrap = new WrapPanel();
+            string cur = For(Config.S.DockStyle).Id;
+            foreach (var s in All)
+            {
+                string id = s[0];
+                bool on = id == cur;
+                var scene = new Grid { Width = 82, Height = 56, ClipToBounds = true };
+                scene.Children.Add(new Border { CornerRadius = new CornerRadius(11), Background = wall != null ? (Brush)new ImageBrush(wall) { Stretch = Stretch.UniformToFill } : Theme.B(0x2A2733, 255) });
+                scene.Children.Add(new Border { CornerRadius = new CornerRadius(11), Background = new LinearGradientBrush(Theme.C(0x000000, 20), Theme.C(0x000000, 110), 90) });
+                var l = For(id);
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(l.PadX * 0.5 + 3, l.PadY * 0.5 + 2, l.PadX * 0.5 + 3, l.PadY * 0.5 + 2) };
+                uint[] colors = { Theme.AccentRgb, 0x3DDC97, 0xFFB648, 0x4DA3FF };
+                for (int i = 0; i < colors.Length; i++)
+                {
+                    var ic = new Border { Width = 11, Height = 11, CornerRadius = new CornerRadius(3), Background = Theme.B(colors[i], 255), Margin = new Thickness(i == 0 ? 0 : Math.Max(2, l.Gap * 0.45), 0, 0, 0) };
+                    if (l.IconShadow) ic.Effect = Ui.Shadow(4, 1, 0.6);
+                    row.Children.Add(ic);
+                }
+                var pill = new Border { Child = row, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 7) };
+                Dress(pill, id, 11 + l.PadY + 4);
+                scene.Children.Add(pill);
+                var frame = new Border { CornerRadius = new CornerRadius(13), BorderThickness = new Thickness(2), Padding = new Thickness(2), BorderBrush = on ? Theme.AccentBrush : Brushes.Transparent, Child = scene };
+                var name = Ui.Text(s[1], 12, on ? Theme.TextBrush : Theme.SubBrush, FontWeights.SemiBold);
+                name.HorizontalAlignment = HorizontalAlignment.Center;
+                name.Margin = new Thickness(0, 5, 0, 0);
+                var cell = new StackPanel { Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+                cell.Children.Add(frame);
+                cell.Children.Add(name);
+                cell.MouseLeftButtonUp += delegate
+                {
+                    if (Config.S.DockStyle == id) return;
+                    Config.S.DockStyle = id;
+                    Config.Save();
+                    if (DockWindow.Instance != null) DockWindow.Instance.Configure();
+                    if (changed != null) changed();
+                };
+                wrap.Children.Add(cell);
+            }
+            return wrap;
         }
     }
 

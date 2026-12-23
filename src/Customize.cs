@@ -342,6 +342,8 @@ namespace Prisma
                 new SRow("Dock", "\uE7C4", "Apps abertos", "Mostra apps não fixados", null, () => Ui.Toggle(Config.S.ShowRunning, v => { Config.S.ShowRunning = v; Config.Save(); if (d != null) d.Rebuild(); Render(); })),
                 new SRow("Dock", "\uE7FC", "Jogos no Dock", "Atalho para a biblioteca", null, () => Ui.Toggle(Config.S.GamesInDock, v => { Config.S.GamesInDock = v; Config.Save(); if (d != null) d.Rebuild(); Render(); })),
                 new SRow("Dock", "\uE740", "Tamanho dos ícones", "Pequeno, médio ou grande", null, () => Seg(new[] { new[] { "P", "44" }, new[] { "M", "52" }, new[] { "G", "62" } }, Config.S.IconSize.ToString(), v => { Config.S.IconSize = int.Parse(v); Config.Save(); if (d != null) d.Configure(); })),
+                new SRow("Dock", "\uE91B", "Indicador de app aberto", "Embaixo do ícone", null, () => Seg(new[] { new[] { "Ponto", "dot" }, new[] { "Traço", "bar" }, new[] { "Nenhum", "none" } }, Config.S.DockIndicator ?? "dot", v => { Config.S.DockIndicator = v; Config.Save(); if (d != null) d.Configure(); })),
+                new SRow("Dock", "\uE71A", "Cantos", "O estilo decide, ou escolha", null, () => Seg(new[] { new[] { "Estilo", "" }, new[] { "Pílula", "pill" }, new[] { "Suave", "soft" }, new[] { "Retos", "square" } }, Config.S.DockCorners ?? "", v => { Config.S.DockCorners = v; Config.Save(); if (d != null) d.Configure(); })),
 
                 new SRow("Ilha e busca", "\uE8A1", "Ilha no topo", "Mídia, agentes, cópias e avisos", null, () => Ui.Toggle(Config.S.Island, v => { Config.S.Island = v; Config.Save(); if (Island.Instance != null) Island.Instance.ApplyConfig(); })),
                 new SRow("Ilha e busca", "\uE721", "Tecla Win abre a Busca", "No lugar do Iniciar", "Ctrl+Esc continua abrindo o Iniciar original. Win+Shift+A pergunta ao Claude sobre a janela em foco.", () => Ui.Toggle(Config.S.WinKeySearch, v => { Config.S.WinKeySearch = v; WinKey.Enabled = v; Config.Save(); })),
@@ -370,7 +372,13 @@ namespace Prisma
         int RenderSettings(string q)
         {
             var list = new StackPanel { Margin = new Thickness(0, 6, 0, 0), Width = 640, HorizontalAlignment = HorizontalAlignment.Left };
-            if (q.Length == 0) list.Children.Add(DockPreview());
+            if (q.Length == 0)
+            {
+                list.Children.Add(DockPreview());
+                // estilos do Dock: miniaturas sobre o papel de parede
+                list.Children.Add(Ui.M(Ui.Text(Track("ESTILO DO DOCK"), 10.5, Theme.WeakBrush, FontWeights.Bold), 4, 20, 0, 8));
+                list.Children.Add(new Border { Child = DockLook.Picker(Wallpapers.CurrentThumb(200), Render), Padding = new Thickness(14, 14, 6, 12), CornerRadius = new CornerRadius(16), Background = Theme.B(0xFFFFFF, 10), BorderBrush = Glass.Rim(), BorderThickness = new Thickness(1) });
+            }
             var rows = SettingsRows().Where(r => q.Length == 0 || Providers.Norm(r.Title + " " + r.Sub + " " + r.More + " " + r.Group).Contains(q)).ToList();
             foreach (var grp in rows.GroupBy(r => r.Group))
             {
@@ -578,7 +586,8 @@ namespace Prisma
             }
             sep();
             add(Assets.Trash(false), null);
-            var dock = new Border { CornerRadius = new CornerRadius(s * 0.42), Background = Theme.B(0x0E0D14, 150), BorderBrush = Theme.B(0xFFFFFF, 46), BorderThickness = new Thickness(1), Child = icons, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 14) };
+            var dock = new Border { Child = icons, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 14), Padding = new Thickness(0, 6, 0, 0) };
+            DockLook.Dress(dock, Config.S.DockStyle, s + 12);
             if (Config.S.AutoHide) dock.Opacity = 0.55;
             if (Config.S.Magnify)
             {
