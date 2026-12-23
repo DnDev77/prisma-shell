@@ -13,7 +13,7 @@ namespace Prisma
 
         public static void Play(string name)
         {
-            if (!Config.S.UiSounds || App.RenderOnly || Modes.Current == "game") return;
+            if (!Config.S.UiSounds || App.RenderOnly || Modes.Current == "game" || Config.S.DoNotDisturb) return;
             if ((DateTime.Now - last).TotalMilliseconds < 120) return;
             last = DateTime.Now;
             try

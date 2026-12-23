@@ -69,6 +69,7 @@ namespace Prisma
                 Log.Write("test-glass: " + Backdrop.SelfTest(dir));
                 return 0;
             }
+            if (Has("--test-sistemas")) { File.WriteAllText(args.SkipWhile(a => a != "--test-sistemas").Skip(1).FirstOrDefault() ?? "sistemas.txt", Systems.SelfTest()); return 0; }
             if (Has("--test-notify")) { Config.Load(); Log.Write("test-notify: " + Notify.SelfTest()); return 0; }
             if (Has("--exit")) { Signal("PrismaShell.Quit"); return 0; }
             if (Has("--unintegrate"))
@@ -194,6 +195,7 @@ namespace Prisma
             // Win+Shift+A: pergunte ao Claude sobre a janela em primeiro plano
             if (!Native.RegisterHotKey(hotkeySink.Handle, 2, 0x0008 | 0x0004 | 0x4000, 0x41)) Log.Write("atalho Win+Shift+A em uso");
             ClipHistory.Attach(hotkeySink);
+            Systems.Start();
 
             quitEvt = new EventWaitHandle(false, EventResetMode.AutoReset, "PrismaShell.Quit");
             searchEvt = new EventWaitHandle(false, EventResetMode.AutoReset, "PrismaShell.Search");
@@ -327,6 +329,7 @@ namespace Prisma
             {
                 WinKey.Stop();
                 WindowTracker.Stop();
+                Systems.Stop();
                 if (DockWindow.Instance != null) DockWindow.Instance.Close();
                 WallpaperHost.Stop();
                 if (TakeOver) Notify.RestoreBanners();

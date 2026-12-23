@@ -74,6 +74,13 @@ namespace Prisma
         public string CountdownLabel { get; set; }
         public string CountdownDate { get; set; }  // yyyy-MM-dd HH:mm
         public string GitRepo { get; set; }        // pasta do projeto do widget Git
+        public bool ControlCenter { get; set; }    // Central de controle (Win+A)
+        public bool SnapZones { get; set; }        // layouts ao arrastar a janela para o topo
+        public bool PinTop { get; set; }           // Win+Ctrl+T fixa a janela no topo
+        public bool DoNotDisturb { get; set; }     // silencia avisos e sons do Prisma
+        public bool NightLight { get; set; }       // luz noturna (rampa de gama do Prisma)
+        public int NightLightLevel { get; set; }   // 0..100, intensidade do tom quente
+        public bool NightLightAuto { get; set; }   // liga sozinha das 19h as 7h
 
         public Settings()
         {
@@ -124,6 +131,13 @@ namespace Prisma
             CountdownLabel = "";
             CountdownDate = "";
             GitRepo = "";
+            ControlCenter = true;
+            SnapZones = true;
+            PinTop = true;
+            DoNotDisturb = false;
+            NightLight = false;
+            NightLightLevel = 45;
+            NightLightAuto = false;
         }
     }
 
