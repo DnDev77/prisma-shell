@@ -33,6 +33,7 @@ namespace Prisma
         public int IconSize { get; set; }
         public bool Magnify { get; set; }
         public bool AutoHide { get; set; }
+        public bool AutoUpdate { get; set; }   // procura versao nova no GitHub e atualiza sozinho
         public bool ReserveDockSpace { get; set; }   // janelas maximizadas param acima do Dock (padrao: ligado)
         public int SettingsVersion { get; set; }     // migracoes de padroes antigos
         public bool Island { get; set; }
@@ -106,6 +107,7 @@ namespace Prisma
             AutoPinSeen = new List<string>();
             IconSize = 52;
             Magnify = true;
+            AutoUpdate = true;
             AutoHide = true;   // escondido por padrao: aparece ao passar o mouse embaixo
             ReserveDockSpace = true;
             SettingsVersion = CurrentVersion;

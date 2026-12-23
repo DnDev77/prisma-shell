@@ -72,6 +72,11 @@ namespace Prisma
             if (Has("--test-sistemas")) { File.WriteAllText(args.SkipWhile(a => a != "--test-sistemas").Skip(1).FirstOrDefault() ?? "sistemas.txt", Systems.SelfTest()); return 0; }
             if (Has("--test-notify")) { Config.Load(); Log.Write("test-notify: " + Notify.SelfTest()); return 0; }
             if (Has("--exit")) { Signal("PrismaShell.Quit"); return 0; }
+            if (Has("--stage-update"))
+            {
+                var rest = args.SkipWhile(a => a != "--stage-update").Skip(1).ToList();
+                return rest.Count < 2 ? 1 : Updater.Stage(rest[0], rest[1]);
+            }
             if (Has("--unintegrate"))
             {
                 // usado pelo desinstalador: tira os hooks do Claude Code/Codex e a linha do perfil do PowerShell
@@ -244,6 +249,7 @@ namespace Prisma
             reindex.Start();
             double sinceLaunch = 0;
             try { sinceLaunch = (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds; } catch { }
+            try { Updater.Start(Args.SkipWhile(x => x != "--updated").Skip(1).FirstOrDefault(), Has("--update-now")); } catch (Exception ex) { Log.Write("atualizacao: " + ex.Message); }
             Log.Write("Prisma Shell iniciada (takeover=" + TakeOver + ", escala=" + Scale + ", Start " + boot.ElapsedMilliseconds + " ms, desde o processo " + (int)sinceLaunch + " ms)");
         }
 

@@ -67,7 +67,7 @@ namespace Prisma
 
     public static class Kit
     {
-        public const string Version = "1.2.0";
+        public const string Version = Brand.Version;
         public const string Publisher = "DnDev77";
         public const string RepoUrl = "https://github.com/DnDev77/prisma-shell";
         public const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PrismaShell";
