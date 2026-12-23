@@ -21,39 +21,106 @@ namespace Prisma
     {
         static ImageSource noise;
 
-        public static BitmapSource Snapshot(int x, int y, int w, int h)
+        // ------------------------------------------------------------ captura rapida pela GDI
+        // A tela e reduzida 10x direto pela GDI (StretchBlt em HALFTONE faz a media da area), sem passar a
+        // imagem inteira pelo GDI+: o vidro sai em poucos milissegundos e pode ser feito fora da thread da UI.
+        [StructLayout(LayoutKind.Sequential)]
+        struct BMIH { public uint biSize; public int biWidth, biHeight; public ushort biPlanes, biBitCount; public uint biCompression, biSizeImage; public int biXPelsPerMeter, biYPelsPerMeter; public uint biClrUsed, biClrImportant; }
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, ref BMIH bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
+        [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
+        [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, uint rop);
+        [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr dc, int mode);
+        [DllImport("gdi32.dll")] static extern bool SetBrushOrgEx(IntPtr dc, int x, int y, IntPtr prev);
+        const uint SRCCOPY = 0x00CC0020;
+        const int HALFTONE = 4;
+
+        // DIB 32 bpp de cima para baixo, selecionado num DC de memoria
+        static IntPtr Dib(IntPtr dc, int w, int h, out IntPtr bits)
         {
-            try
-            {
-                if (w < 4 || h < 4) return null;
-                using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
-                {
-                    using (var g = Graphics.FromImage(bmp))
-                        g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h), CopyPixelOperation.SourceCopy);
-                    return Process(bmp, 10, 1.45);
-                }
-            }
-            catch (Exception ex) { Log.Write("snapshot: " + ex.Message); return null; }
+            var bi = new BMIH { biSize = (uint)Marshal.SizeOf(typeof(BMIH)), biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
+            return CreateDIBSection(dc, ref bi, 0, out bits, IntPtr.Zero, 0);
         }
 
-        // Mesma captura, devolvendo tambem a imagem nitida (fundo da Home em tela cheia, que e uma janela opaca).
+        // reduz src (x,y,w,h) para (w/factor, h/factor) e devolve os pixels BGRA
+        static byte[] Shrink(IntPtr src, int x, int y, int w, int h, int factor, out int sw, out int sh)
+        {
+            sw = Math.Max(4, w / factor); sh = Math.Max(4, h / factor);
+            IntPtr mem = CreateCompatibleDC(src), bits;
+            IntPtr dib = Dib(src, sw, sh, out bits);
+            IntPtr old = SelectObject(mem, dib);
+            try
+            {
+                SetStretchBltMode(mem, HALFTONE);
+                SetBrushOrgEx(mem, 0, 0, IntPtr.Zero);
+                StretchBlt(mem, 0, 0, sw, sh, src, x, y, w, h, SRCCOPY);
+                var px = new byte[sw * sh * 4];
+                Marshal.Copy(bits, px, 0, px.Length);
+                return px;
+            }
+            finally { SelectObject(mem, old); DeleteObject(dib); DeleteDC(mem); }
+        }
+
+        static BitmapSource Finish(byte[] px, int sw, int sh, double saturation)
+        {
+            int stride = sw * 4;
+            int r = Math.Max(1, Math.Min(sw, sh) / 24);
+            for (int i = 0; i < 3; i++) BoxBlur(px, sw, sh, stride, r);
+            Saturate(px, saturation);
+            var bs = BitmapSource.Create(sw, sh, 96, 96, PixelFormats.Bgr32, null, px, stride);
+            bs.Freeze();
+            return bs;
+        }
+
+        // Vidro de uma area da tela (desfocado e saturado). Pode ser chamado de qualquer thread.
+        public static BitmapSource Snapshot(int x, int y, int w, int h)
+        {
+            if (w < 4 || h < 4) return null;
+            IntPtr screen = IntPtr.Zero;
+            try
+            {
+                screen = GetDC(IntPtr.Zero);
+                int sw, sh;
+                var px = Shrink(screen, x, y, w, h, 10, out sw, out sh);
+                return Finish(px, sw, sh, 1.45);
+            }
+            catch (Exception ex) { Log.Write("snapshot: " + ex.Message); return null; }
+            finally { if (screen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screen); }
+        }
+
+        // Mesma captura, devolvendo tambem a imagem nitida (fundo das janelas opacas em tela cheia).
+        // Pode ser chamado de qualquer thread: as imagens saem congeladas.
         public static BitmapSource Snapshot(int x, int y, int w, int h, out BitmapSource sharp)
         {
             sharp = null;
+            if (w < 4 || h < 4) return null;
+            IntPtr screen = IntPtr.Zero, mem = IntPtr.Zero, dib = IntPtr.Zero, old = IntPtr.Zero;
             try
             {
-                if (w < 4 || h < 4) return null;
-                using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
-                {
-                    using (var g = Graphics.FromImage(bmp))
-                        g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h), CopyPixelOperation.SourceCopy);
-                    var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                    try { sharp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, data.Scan0, data.Stride * h, data.Stride); sharp.Freeze(); }
-                    finally { bmp.UnlockBits(data); }
-                    return Process(bmp, 10, 1.45);
-                }
+                screen = GetDC(IntPtr.Zero);
+                mem = CreateCompatibleDC(screen);
+                IntPtr bits;
+                dib = Dib(screen, w, h, out bits);
+                old = SelectObject(mem, dib);
+                BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY);
+                sharp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, bits, w * 4 * h, w * 4);
+                sharp.Freeze();
+                int sw, sh;
+                var px = Shrink(mem, 0, 0, w, h, 10, out sw, out sh);
+                return Finish(px, sw, sh, 1.45);
             }
             catch (Exception ex) { Log.Write("snapshot: " + ex.Message); return null; }
+            finally
+            {
+                if (mem != IntPtr.Zero) { if (old != IntPtr.Zero) SelectObject(mem, old); DeleteDC(mem); }
+                if (dib != IntPtr.Zero) DeleteObject(dib);
+                if (screen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screen);
+            }
         }
 
         // Imagem de arquivo cobrindo w x h (como "Preencher"), já desfocada. Usada nas capturas públicas.
