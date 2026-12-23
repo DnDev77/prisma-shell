@@ -8,7 +8,7 @@ namespace Prisma
     {
         public const string Name = "Prisma";
         public const string Shell = "Prisma Shell";
-        public const string Version = "1.2.0";              // o instalador usa a mesma (kit compila este arquivo)
+        public const string Version = "1.2.1";              // o instalador usa a mesma (kit compila este arquivo)
         public const string Hub = "Prisma Hub";
         public const string Data = "Prisma Shell";            // %APPDATA% e %LOCALAPPDATA%
         public const string ShellExe = "PrismaShell.exe";

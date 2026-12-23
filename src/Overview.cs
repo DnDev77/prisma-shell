@@ -34,6 +34,7 @@ namespace Prisma
             public Rect Box;        // cartao, relativo ao painel
             public Rect ThumbRect;  // miniatura, relativa ao painel
             public Border Visual;
+            public Border CloseBtn;
             public bool Minimized;
         }
 
@@ -91,11 +92,19 @@ namespace Prisma
             inst.EndWarm();
             if (inst.IsVisible || inst.pending) { inst.Move(back ? -1 : 1); return; }
             Holding = hold;
+            inst.hint.Text = HintText(hold);
             inst.BeginShot();
             inst.Prepare(hold ? (back ? -1 : 1) : 0);
             // segurando o Alt: so desenha se ele continuar seguro (troca rapida nao pisca a tela)
             if (hold) { inst.pending = true; inst.showTimer.Start(); }
             else inst.Present();
+        }
+
+        // segurando o Alt, as letras nao filtram: Q fecha (como o Cmd+Q do Mac); aberto por clique, Delete fecha
+        static string HintText(bool hold)
+        {
+            return hold ? "Tab / ←→ escolher   ·   Q fechar a janela   ·   solte o Alt para abrir"
+                        : "Tab / ←→ escolher   ·   Enter abrir   ·   Delete fechar   ·   digite para filtrar   ·   Esc";
         }
 
         // chamados pelo gancho de teclado enquanto o Alt esta seguro
@@ -109,6 +118,14 @@ namespace Prisma
             else if (k == Key.Down) inst.MoveRow(1);
             else if (k == Key.Escape) inst.Close(false);
             else if (k == Key.Enter) inst.Close(true);
+            else if (k == Key.Delete) inst.CloseSelected();
+        }
+
+        // fecha a janela escolhida sem sair do Alt+Tab
+        void CloseSelected()
+        {
+            if (pending) { pending = false; showTimer.Stop(); Present(); }
+            if (IsVisible && sel >= 0 && sel < cards.Count) CloseWindow(cards[sel].Win);
         }
 
         public static void HoldRelease()
@@ -165,7 +182,7 @@ namespace Prisma
             head.Margin = new Thickness(Pad + 4, 20, Pad, 0);
             panel.Children.Add(head);
 
-            hint = Ui.Text("Tab / ←→ escolher   ·   Enter abrir   ·   Ctrl+W fechar   ·   digite para filtrar   ·   Esc", 11.5, Theme.B(0xD9D4E6, 150), FontWeights.Medium);
+            hint = Ui.Text(HintText(false), 11.5, Theme.B(0xD9D4E6, 150), FontWeights.Medium);
             hint.HorizontalAlignment = HorizontalAlignment.Center;
             hint.VerticalAlignment = VerticalAlignment.Bottom;
             hint.Margin = new Thickness(0, 0, 0, 15);
@@ -417,7 +434,9 @@ namespace Prisma
             var x = Ui.Button(Ui.Glyph("\uE711", 9, Theme.TextBrush), 10, Theme.B(0xFFFFFF, 20), Theme.B(0xF0566A, 230), delegate { CloseWindow(win); });
             x.Width = x.Height = 20;
             x.VerticalAlignment = VerticalAlignment.Center;
-            x.Visibility = Visibility.Hidden;
+            x.Visibility = index == sel ? Visibility.Visible : Visibility.Hidden;
+            x.ToolTip = "Fechar (Q, W ou Delete)";
+            c.CloseBtn = x;
             Grid.SetColumn(x, 2);
             head.Children.Add(x);
             g.Children.Add(head);
@@ -427,7 +446,7 @@ namespace Prisma
             Canvas.SetTop(b, c.Box.Top);
             int idx = index;
             b.MouseEnter += delegate { x.Visibility = Visibility.Visible; b.Background = Theme.B(0xFFFFFF, 12); if (sel != idx) { sel = idx; Highlight(true); } };
-            b.MouseLeave += delegate { x.Visibility = Visibility.Hidden; b.Background = Brushes.Transparent; };
+            b.MouseLeave += delegate { if (sel != idx) x.Visibility = Visibility.Hidden; b.Background = Brushes.Transparent; };
             b.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; sel = idx; Close(true); };
             b.MouseUp += delegate(object s, MouseButtonEventArgs e) { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; CloseWindow(win); } };
             c.Visual = b;
@@ -447,6 +466,9 @@ namespace Prisma
         void Highlight(bool animate)
         {
             if (sel < 0 || sel >= cards.Count) return;
+            // o X fica a mostra no cartao escolhido (da para fechar pelo teclado ou com um clique)
+            for (int i = 0; i < cards.Count; i++)
+                if (cards[i].CloseBtn != null) cards[i].CloseBtn.Visibility = i == sel || cards[i].Visual.IsMouseOver ? Visibility.Visible : Visibility.Hidden;
             var r = cards[sel].Box;
             if (!animate || selector.Width == 0 || double.IsNaN(selector.Width))
             {
@@ -586,7 +608,7 @@ namespace Prisma
             else if (k == Key.Left) { e.Handled = true; Move(-1); }
             else if (k == Key.Down) { e.Handled = true; MoveRow(1); }
             else if (k == Key.Up) { e.Handled = true; MoveRow(-1); }
-            else if (ctrl && k == Key.W) { e.Handled = true; if (sel < cards.Count) CloseWindow(cards[sel].Win); }
+            else if ((ctrl && k == Key.W) || k == Key.Delete) { e.Handled = true; CloseSelected(); }
             else if (k == Key.Back) { e.Handled = true; if (filter.Length > 0) SetFilter(filter.Substring(0, filter.Length - 1)); }
         }
 

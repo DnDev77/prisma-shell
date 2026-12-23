@@ -140,11 +140,13 @@ namespace Prisma
                                 return new IntPtr(1);
                             }
                         }
-                        if (altTab && (vk == VK_ESC || vk == VK_RETURN || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN))
+                        // Alt+Q, Alt+W ou Alt+Delete com o Alt+Tab aberto: fecha a janela escolhida (como o Cmd+Q do Mac)
+                        bool closeKey = vk == 0x51 || vk == 0x57 || vk == 0x2E;
+                        if (altTab && (vk == VK_ESC || vk == VK_RETURN || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || closeKey))
                         {
                             if (down)
                             {
-                                Key key = vk == VK_ESC ? Key.Escape : vk == VK_RETURN ? Key.Enter : vk == VK_LEFT ? Key.Left : vk == VK_RIGHT ? Key.Right : vk == VK_UP ? Key.Up : Key.Down;
+                                Key key = closeKey ? Key.Delete : vk == VK_ESC ? Key.Escape : vk == VK_RETURN ? Key.Enter : vk == VK_LEFT ? Key.Left : vk == VK_RIGHT ? Key.Right : vk == VK_UP ? Key.Up : Key.Down;
                                 if (key == Key.Escape || key == Key.Enter) altTab = false;
                                 Fast(delegate { OverviewWindow.HoldKey(key, false); });
                             }
