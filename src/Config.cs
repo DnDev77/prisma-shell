@@ -23,7 +23,7 @@ namespace Prisma
 
     public class Settings
     {
-        public const int CurrentVersion = 3;
+        public const int CurrentVersion = 4;
         public List<PinItem> Pins { get; set; }
         public List<string> Widgets { get; set; }
         public List<Reminder> Reminders { get; set; }
@@ -106,7 +106,7 @@ namespace Prisma
             AutoPinSeen = new List<string>();
             IconSize = 52;
             Magnify = true;
-            AutoHide = false;
+            AutoHide = true;   // escondido por padrao: aparece ao passar o mouse embaixo
             ReserveDockSpace = true;
             SettingsVersion = CurrentVersion;
             Island = true;
@@ -188,6 +188,8 @@ namespace Prisma
                                 int at = s.Widgets.IndexOf("media");
                                 s.Widgets.Insert(at >= 0 ? at + 1 : s.Widgets.Count, "volume");
                             }
+                            // v4: Dock escondido por padrao (sobe por cima das janelas ao passar o mouse)
+                            if (s.SettingsVersion < 4) s.AutoHide = true;
                             s.SettingsVersion = Settings.CurrentVersion;
                             Save(s);
                         }

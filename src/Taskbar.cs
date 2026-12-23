@@ -33,7 +33,11 @@ namespace Prisma
         {
             if (!Hidden) return;
             IntPtr tray = Tray();
-            if (tray != IntPtr.Zero && Native.IsWindowVisible(tray)) Hide();
+            if (tray != IntPtr.Zero && Native.IsWindowVisible(tray)) { Hide(); return; }
+            // barras dos outros monitores: no modo auto-ocultar elas voltam quando o mouse encosta embaixo
+            IntPtr h = IntPtr.Zero;
+            while ((h = Native.FindWindowEx(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                if (Native.IsWindowVisible(h)) Native.ShowWindow(h, Native.SW_HIDE);
         }
 
         public static void Restore()

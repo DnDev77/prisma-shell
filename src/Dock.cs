@@ -1096,26 +1096,64 @@ namespace Prisma
                 Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // continua por cima (NOSIZE|NOMOVE|NOACTIVATE)
         }
 
-        // "segue o mouse": encostou na borda de baixo de outro monitor, o Dock vai para la (como no macOS)
+        // "segue o mouse": encostou na borda de baixo de outro monitor, o Dock vai para la (como no macOS).
+        // A troca e feita escondida: desce no monitor antigo, muda de lugar fora da tela e so entao sobe no novo,
+        // assim a reconstrucao (tamanho, icones, vidro) nunca aparece no meio do caminho.
+        bool switching;
+        int showTicks, hideTicks;
+
+        double HiddenY { get { return PillH + BottomMargin + 6; } }
+
+        static System.Windows.Media.Animation.IEasingFunction SmoothOut { get { return new System.Windows.Media.Animation.QuinticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }; } }
+        static System.Windows.Media.Animation.IEasingFunction SmoothIn { get { return new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseIn }; } }
+
         bool FollowMouse(POINT p)
         {
+            if (switching) return true;
             if (DockMonitors.Contains(monitor, p)) return false;
             var here = DockMonitors.At(p);
             if (here == null || p.Y < here.Bounds.Bottom - 3) return false;
             var target = DockMonitors.EdgeTarget(p, new List<MonInfo> { here }, device);
             if (target == null) return false;
-            device = target.Primary ? null : target.Device;
-            hiddenForFullscreen = false;
-            if (!IsVisible) Show();
-            ConfigureSelf();
-            CheckFullscreen();
-            SyncIsland();
-            autoHidden = false;
-            // entra deslizando de baixo
-            slide.BeginAnimation(TranslateTransform.YProperty, null);
-            slide.Y = PillH + BottomMargin + 6;
-            SlideTo(Ui.Anim(0, 300, Ui.Spring));
+            switching = true;
+            string dev = target.Primary ? null : target.Device;
+            if (IsVisible && !hiddenForFullscreen && slide.Y < HiddenY - 1)
+            {
+                var down = Ui.Anim(HiddenY, 140, SmoothIn);
+                down.Completed += delegate { MoveToMonitor(dev); };
+                SlideTo(down);
+            }
+            else MoveToMonitor(dev);
             return true;
+        }
+
+        void MoveToMonitor(string dev)
+        {
+            try
+            {
+                StopSliding();
+                slide.BeginAnimation(TranslateTransform.YProperty, null);
+                slide.Y = WinH;
+                if (backdrop != null && backdrop.IsVisible) backdrop.Hide();
+                device = dev;
+                hiddenForFullscreen = false;
+                if (!IsVisible) Show();
+                ConfigureSelf();
+                slide.Y = HiddenY;
+                if (App.TakeOver) ExplorerTaskbar.Enforce();
+                CheckFullscreen();
+                SyncIsland();
+            }
+            catch (Exception ex) { Log.Write("dock troca de monitor: " + ex.Message); }
+            if (hiddenForFullscreen) { switching = false; return; }
+            autoHidden = false;
+            hideTicks = 0;
+            // sobe depois do primeiro quadro ja no lugar novo
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                switching = false;
+                SlideTo(Ui.Anim(0, 300, SmoothOut));
+            }), DispatcherPriority.ContextIdle);
         }
 
         void AutoHideTick()
@@ -1123,29 +1161,44 @@ namespace Prisma
             POINT p;
             Native.GetCursorPos(out p);
             if (main && DockMonitors.Mode == "mouse" && FollowMouse(p)) return;
+            if (switching) return;
             // ampliacao parada com o cursor em cima: se o cursor andou (ex.: saiu por uma area transparente), reavalia
             if (!animating && hovering && (p.X != lastCursor.X || p.Y != lastCursor.Y)) StartAnim();
             if (!Config.S.AutoHide || hiddenForFullscreen)
             {
-                if (autoHidden) { autoHidden = false; SlideTo(Ui.Anim(0, 220, Ui.EaseOut)); }
+                if (autoHidden) { autoHidden = false; SlideTo(Ui.Anim(0, 240, SmoothOut)); }
                 return;
             }
-            // so a borda de baixo do monitor deste Dock
-            bool atEdge = p.Y >= monitor.Bottom - 3 && p.X >= monitor.Left && p.X < monitor.Right;
+            // escondido: aparece ao encostar na borda de baixo ou ao parar o mouse na faixa onde o Dock fica.
+            // Nada e reservado na tela: as janelas ocupam tudo e o Dock so sobe por cima delas.
+            int bottom = (int)Math.Round((Top + WinH) * scale);
+            bool inMon = p.X >= monitor.Left && p.X < monitor.Right && p.Y < bottom + 1 && p.Y >= monitor.Top;
+            bool atEdge = inMon && p.Y >= bottom - 3;
+            double px = (p.X - monitor.Left) / scale;
+            bool overSpot = inMon && px >= pillX - 16 && px <= pillX + pillW + 16 && p.Y >= bottom - Math.Max(12, PillH * 0.4) * scale;
             bool overDock = hovering || GlassPopup.IsOpen;
-            if (autoHidden && atEdge)
+            // a barra do Windows (auto-ocultar) tenta subir quando o mouse encosta embaixo
+            if (atEdge && App.TakeOver) ExplorerTaskbar.Enforce();
+            if (autoHidden)
             {
-                autoHidden = false;
-                SlideTo(Ui.Anim(0, 260, Ui.Spring));
-            }
-            else if (!autoHidden && !atEdge && !overDock)
-            {
-                double my = p.Y / scale - Top;
-                if (my < pillY - (MaxS - S) - 20 || p.Y < monitor.Bottom - (WinH * scale) || !DockMonitors.Contains(monitor, p))
+                showTicks = overSpot ? showTicks + 1 : 0;
+                if (atEdge || showTicks >= 2)
                 {
-                    autoHidden = true;
-                    SlideTo(Ui.Anim(PillH + BottomMargin + 6, 240, Ui.EaseOut));
+                    autoHidden = false;
+                    showTicks = 0; hideTicks = 0;
+                    SlideTo(Ui.Anim(0, 260, SmoothOut));
                 }
+                return;
+            }
+            double my = p.Y / scale - Top;
+            bool away = !overDock && !atEdge && (my < pillY - (MaxS - S) - 20 || !inMon || px < pillX - 40 || px > pillX + pillW + 40);
+            hideTicks = away ? hideTicks + 1 : 0;
+            // pequena folga para nao piscar quando o mouse sai e volta
+            if (hideTicks >= 4)
+            {
+                autoHidden = true;
+                hideTicks = 0; showTicks = 0;
+                SlideTo(Ui.Anim(HiddenY, 220, SmoothIn));
             }
         }
 
@@ -1172,7 +1225,7 @@ namespace Prisma
         void SyncBackdrop(bool force)
         {
             if (backdrop == null || !realGlass) return;
-            if (!IsVisible || pillW <= 0 || !look.Blur)
+            if (!IsVisible || pillW <= 0 || !look.Blur || slide.Y >= HiddenY - 1)
             {
                 if (backdrop.IsVisible) backdrop.Hide();
                 return;
