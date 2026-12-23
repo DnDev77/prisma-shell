@@ -112,6 +112,10 @@ namespace Prisma
             BuildIdle();
             BuildActivity();
             foreach (var v in new FrameworkElement[] { live, agentLive, expanded, toast, idleView, act }) { v.Opacity = 0; v.Visibility = Visibility.Collapsed; clipHost.Children.Add(v); }
+            // arrastar para qualquer lugar (o clique simples continua abrindo)
+            root.MouseLeftButtonDown += OnPress;
+            root.AddHandler(UIElement.MouseMoveEvent, new MouseEventHandler(OnDragMove), true);   // mesmo se um filho ja tratou
+            root.PreviewMouseLeftButtonUp += OnRelease;
             // modo "so ao clicar": o clique na pilula abre
             root.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
@@ -190,7 +194,7 @@ namespace Prisma
         {
             style = IslandLook.Current;
             isc = IslandLook.Scale();
-            gap = IslandLook.Floating(style) ? 8 : 0;
+            gap = Floats ? 8 : 0;
             root.RenderTransform = new ScaleTransform(isc, isc, W / 2, 0);
             shape.Fill = IslandLook.Fill(style);
             shape.Stroke = IslandLook.Stroke(style);
@@ -201,7 +205,7 @@ namespace Prisma
             gloss.Visibility = gloss.Fill != null ? Visibility.Visible : Visibility.Collapsed;
             grain.Visibility = grain.Fill != null ? Visibility.Visible : Visibility.Collapsed;
             bool minimal = style == "minimal";
-            idleW = minimal ? 52 : (IslandLook.Floating(style) ? 58 : 64);
+            idleW = minimal ? 52 : (Floats ? 58 : 64);
             idleH = minimal ? 8 : 21;
             idleView.Width = idleW; idleView.Height = idleH;
             idleCube.Visibility = minimal ? Visibility.Collapsed : Visibility.Visible;
@@ -225,13 +229,118 @@ namespace Prisma
             Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
         }
 
+        // ------------------------------------------------------------ posicao (arrastavel)
+        // Config.IslandPos: "" = centro do topo do monitor principal; senao "cx,top" em pixels da tela
+        bool detached, moving, pressed;
+        POINT pressAt;
+        double pressLeft, pressTop;
+
+        // solta do topo, a Ilha vira pilula (as "orelhas" do notch so fazem sentido coladas na borda)
+        bool Floats { get { return IslandLook.Floating(style) || detached; } }
+
         void Place()
         {
             RECT work;
             monitor = Native.PrimaryMonitor(out work);
-            Left = (monitor.Left + monitor.Width / 2.0) / scale - W / 2;
-            Top = monitor.Top / scale;
+            double cx = monitor.Left + monitor.Width / 2.0, top = monitor.Top;
+            string pos = Config.S.IslandPos;
+            if (!string.IsNullOrEmpty(pos))
+            {
+                var parts = pos.Split(',');
+                double x, y;
+                if (parts.Length == 2 && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x) && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y))
+                { cx = x; top = y; }
+            }
+            anchorL = cx / scale - W / 2; anchorT = top / scale;
+            Fit();
         }
+
+        double anchorL = double.NaN, anchorT;   // onde o usuario deixou a Ilha (a janela pode desviar da borda quando ela abre)
+
+        // reposiciona para o tamanho atual: aberta perto da borda, desliza para dentro; fechada, volta ao lugar
+        void Fit()
+        {
+            if (double.IsNaN(anchorL) || hwnd == IntPtr.Zero) return;
+            double l = anchorL, t = anchorT;
+            Clamp(ref l, ref t);
+            if (Math.Abs(Left - l) > 0.5) Left = l;
+            if (Math.Abs(Top - t) > 0.5) Top = t;
+        }
+
+        // a forma visivel (e a sombra) fica dentro do monitor onde a Ilha esta
+        void Clamp(ref double left, ref double top)
+        {
+            var mi = DockMonitors.At(new POINT { X = (int)Math.Round((left + W / 2) * scale), Y = (int)Math.Round((top + 20) * scale) });
+            if (mi != null) monitor = mi.Bounds;
+            double ml = monitor.Left / scale, mt = monitor.Top / scale, mr = monitor.Right / scale, mb = monitor.Bottom / scale;
+            double half = (Math.Max(goalW, curW) + 28) * isc / 2 + 8;
+            double tall = (Math.Max(goalH, curH) + gap) * isc + 24;
+            double cx = Math.Max(ml + half, Math.Min(left + W / 2, mr - half));
+            left = cx - W / 2;
+            top = Math.Max(mt, Math.Min(top, mb - tall));
+            bool det = anchorT > mt + 1;
+            if (det != detached) { detached = det; ApplyStyle(); }
+        }
+
+        // arrastando: a Ilha vai para onde o mouse levar
+        void MoveTo(double left, double top)
+        {
+            double l = left, t = top;
+            Clamp(ref l, ref t);
+            anchorL = l; anchorT = t;
+            Clamp(ref l, ref t);   // de novo: solta/colada pode mudar o espaco (gap)
+            Left = l; Top = t;
+        }
+
+        void OnPress(object s, MouseButtonEventArgs e)
+        {
+            if (mode == Mode.Toast) return;
+            pressed = true; moving = false;
+            Native.GetCursorPos(out pressAt);
+            pressLeft = Left; pressTop = Top;
+        }
+
+        void OnDragMove(object s, MouseEventArgs e)
+        {
+            if (!pressed) return;
+            if (e.LeftButton != MouseButtonState.Pressed) { pressed = false; moving = false; return; }
+            POINT p;
+            Native.GetCursorPos(out p);
+            double dx = (p.X - pressAt.X) / scale, dy = (p.Y - pressAt.Y) / scale;
+            if (!moving)
+            {
+                if (Math.Abs(dx) < 6 && Math.Abs(dy) < 6) return;
+                moving = true;
+                root.CaptureMouse();
+                // arrastando, a Ilha fica compacta
+                if (mode == Mode.Expanded) Collapse();
+            }
+            MoveTo(pressLeft + dx, pressTop + dy);
+        }
+
+        void OnRelease(object s, MouseButtonEventArgs e)
+        {
+            pressed = false;
+            if (!moving) return;
+            moving = false;
+            root.ReleaseMouseCapture();
+            e.Handled = true;   // nao conta como clique (nao abre a Ilha)
+            double mt = monitor.Top / scale, cx = (Left + W / 2) * scale;
+            // perto da borda de cima: gruda no topo; perto do centro do topo: volta ao lugar padrao
+            if (Top - mt < 28) MoveTo(Left, mt);
+            RECT work;
+            var prim = Native.PrimaryMonitor(out work);
+            if (!detached && monitor.Left == prim.Left && monitor.Top == prim.Top && Math.Abs(cx - (prim.Left + prim.Width / 2.0)) < 70 * scale)
+            {
+                Config.S.IslandPos = "";
+                Place();
+            }
+            else Config.S.IslandPos = ((Left + W / 2) * scale).ToString("0", CultureInfo.InvariantCulture) + "," + (Top * scale).ToString("0", CultureInfo.InvariantCulture);
+            Config.Save();
+            leftAt = DateTime.MaxValue;
+        }
+
+        public void ResetPosition() { Config.S.IslandPos = ""; Config.Save(); Place(); }
 
         static FrameworkElement Spark(double size, Brush fill) { return Assets.Orbit(size, fill); }
 
@@ -972,6 +1081,7 @@ namespace Prisma
                 case Mode.Expanded: goalW = EW; goalH = EH; view = expanded; break;
                 case Mode.Toast: goalW = toastW; goalH = toastH; view = toast; break;
             }
+            if (!moving) Fit();
             if (shown != null && shown != view)
             {
                 var old = shown;
@@ -1013,7 +1123,7 @@ namespace Prisma
             bool done = Math.Abs(goalW - curW) < 0.3 && Math.Abs(goalH - curH) < 0.3 && Math.Abs(vW) < 1 && Math.Abs(vH) < 1;
             if (done) { curW = goalW; curH = goalH; vW = vH = 0; }
             Frame(false);
-            if (done) { animating = false; CompositionTarget.Rendering -= OnRender; FitHeight(); }
+            if (done) { animating = false; CompositionTarget.Rendering -= OnRender; FitHeight(); if (!moving) Fit(); }
         }
 
         // janela transparente e redesenhada inteira a cada quadro (equalizador, hover...):
@@ -1029,7 +1139,7 @@ namespace Prisma
             double w = Math.Max(20, curW), h = Math.Max(4, curH);
             Geometry geo;
             double left;
-            if (IslandLook.Floating(style))
+            if (Floats)
             {
                 // pilula solta: retangulo bem arredondado, sem as "orelhas" do notch
                 double r = Math.Min(30, h / 2);
@@ -1082,7 +1192,7 @@ namespace Prisma
         // ------------------------------------------------------------ mouse / hover
         void Poll()
         {
-            if (!IsVisible) return;
+            if (!IsVisible || moving) return;
             POINT p;
             Native.GetCursorPos(out p);
             double x = p.X / scale - Left, y = p.Y / scale - Top;

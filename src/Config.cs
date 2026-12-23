@@ -84,7 +84,8 @@ namespace Prisma
         public bool NightLightAuto { get; set; }   // liga sozinha das 19h as 7h
         public string IslandStyle { get; set; }    // notch, pill, glass, neon, minimal, tint (IslandStyles.cs)
         public string IslandSize { get; set; }     // compact, normal, large
-        public bool IslandHover { get; set; }      // abre ao passar o mouse (desligado: so ao clicar)
+        public bool IslandHover { get; set; }
+        public string IslandPos { get; set; }      // "" = centro do topo; "cx,top" em pixels depois de arrastar      // abre ao passar o mouse (desligado: so ao clicar)
         public string IslandToastTime { get; set; } // short, normal, long
         public List<string> IslandOff { get; set; } // atividades ao vivo desligadas (volume, battery, audio, caps...)
         public string DockStyle { get; set; }      // glass, compact, floating, solid, light, accent
