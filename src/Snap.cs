@@ -115,6 +115,10 @@ namespace Prisma
             Save(GameHud.SnapContent(), 520, 60, Path.Combine(dir, "gamehud.png"));
             var aw = DockWidget.Create("agents", 52) as AgentsWidget;
             if (aw != null) { var al = aw.SnapList(); var ab = new Border { Width = 330, Padding = new Thickness(14), Background = new SolidColorBrush(Color.FromRgb(20, 18, 26)), Child = al }; Save(ab, 330, 520, Path.Combine(dir, "agents-popup.png")); }
+            Save(ControlCenter.SnapContent(), 420, 560, Path.Combine(dir, "control-center.png"));
+            Save(SnapBar.SnapContent(), 520, 110, Path.Combine(dir, "snap-layouts.png"));
+            Save(CustomizeWindow.SnapContent("Ajustes", "janelas e sistema"), 1152, 732, Path.Combine(dir, "customize-sistemas.png"));
+            Save(SearchWindow.SnapContent("central"), 800, 600, Path.Combine(dir, "search-central.png"));
             Save(NoticeWindow.Snap(new AppNotice { App = "Discord", Aumid = "com.squirrel.Discord.Discord", Title = "joao_dev", Body = "bora testar o build novo hoje à noite?" }), 440, 150, Path.Combine(dir, "notice.png"));
 
             var strip = new WrapPanel { Margin = new Thickness(20), Background = new SolidColorBrush(Color.FromRgb(22, 20, 29)) };

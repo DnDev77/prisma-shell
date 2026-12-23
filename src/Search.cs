@@ -703,7 +703,7 @@ namespace Prisma
             }
 
             // acoes do sistema
-            foreach (var act in Actions())
+            foreach (var act in Actions().Concat(Systems.SearchActions()))
             {
                 double s = Math.Max(Score(q, act.Title), Score(q, act.Subtitle) * 0.8);
                 if (s <= 0) continue;

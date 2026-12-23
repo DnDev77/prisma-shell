@@ -234,7 +234,7 @@ namespace Prisma
 
         public static void Push(AppNotice n)
         {
-            if (WindowTracker.FullscreenForeground() || Modes.Quiet) return;   // nada de avisos por cima do jogo / no Modo Jogo
+            if (WindowTracker.FullscreenForeground() || Modes.Quiet || Config.S.DoNotDisturb) return;   // nada de avisos por cima do jogo / no Modo Jogo
             if (inst == null) inst = new NoticeWindow();
             inst.Add(n);
             Sounds.Play("notice");

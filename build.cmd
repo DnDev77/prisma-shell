@@ -12,7 +12,7 @@ if not exist out mkdir out
  /r:"%WPF%\PresentationCore.dll" /r:"%WPF%\PresentationFramework.dll" /r:"%WPF%\WindowsBase.dll" /r:"%FW%\System.Xaml.dll" ^
  /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:Microsoft.CSharp.dll /r:Microsoft.VisualBasic.dll /r:System.Data.dll /r:System.Core.dll /r:System.Management.dll /r:System.Xml.dll /r:System.Xml.Linq.dll ^
  /r:"%FW%\System.Runtime.dll" /r:"%FW%\System.Runtime.WindowsRuntime.dll" /r:"%FW%\System.Runtime.InteropServices.WindowsRuntime.dll" /r:"%FW%\System.Threading.Tasks.dll" ^
- /r:"%WM%\Windows.Foundation.winmd" /r:"%WM%\Windows.Media.winmd" /r:"%WM%\Windows.Storage.winmd" ^
+ /r:"%WM%\Windows.Foundation.winmd" /r:"%WM%\Windows.Media.winmd" /r:"%WM%\Windows.Storage.winmd" /r:"%WM%\Windows.Devices.winmd" ^
  src\*.cs || exit /b 1
 "%FW%\csc.exe" /nologo /codepage:65001 /target:exe /platform:x64 /optimize+ /out:out\prisma-agent.exe agent\PrismaAgent.cs || exit /b 1
 if not exist out\fonts mkdir out\fonts
