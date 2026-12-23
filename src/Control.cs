@@ -320,7 +320,7 @@ namespace Prisma
             catch { return null; }
         }
 
-        public static bool HasMic { get { var m = Mic(); if (m == null) return false; Marshal.ReleaseComObject(m); return true; } }
+        public static bool HasMic { get { return Mic() != null; } }   // sem ReleaseComObject: RCW compartilhado (veja Audio em Volume.cs)
 
         public static bool MicMuted
         {
@@ -329,7 +329,6 @@ namespace Prisma
                 var m = Mic();
                 if (m == null) return false;
                 try { bool v; m.GetMute(out v); return v; } catch { return false; }
-                finally { Marshal.ReleaseComObject(m); }
             }
             set
             {
@@ -337,7 +336,6 @@ namespace Prisma
                 if (m == null) return;
                 var g = Guid.Empty;
                 try { m.SetMute(value, ref g); } catch { }
-                finally { Marshal.ReleaseComObject(m); }
             }
         }
 

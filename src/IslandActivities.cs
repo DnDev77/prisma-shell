@@ -49,8 +49,11 @@ namespace Prisma
             ui = Dispatcher.CurrentDispatcher;
             capsState = (GetKeyState(0x14) & 1) != 0;
             ClipHistory.Changed += OnClip;
-            var t = new Thread(AudioLoop) { IsBackground = true, Name = "ilha-audio", Priority = ThreadPriority.BelowNormal };
-            t.SetApartmentState(ApartmentState.MTA);
+            // na thread da interface, nao numa thread MTA: o Windows devolve o mesmo objeto do endpoint para o
+            // processo todo e o .NET reaproveita o RCW; criado numa MTA, ele falhava quando usado pela UI
+            // (o widget de volume do Dock passava a mostrar "mudo"). As chamadas custam microssegundos.
+            var t = new DispatcherTimer(DispatcherPriority.Background, ui) { Interval = TimeSpan.FromMilliseconds(120) };
+            t.Tick += delegate { AudioTick(); };
             t.Start();
             try { StartDownloads(); } catch (Exception ex) { Log.Write("ilha downloads: " + ex.Message); }
         }
@@ -499,66 +502,63 @@ namespace Prisma
         }
 
         // ------------------------------------------------------------ thread de audio: volume e dispositivo padrao
-        static void AudioLoop()
+        static IIlhaEnum aEn;
+        static IIlhaVolume aEp;
+        static string aDevId;
+        static float aLastLv = -1;
+        static bool aLastMute;
+        static int aK, aWait;
+
+        // um passo do antigo laco de audio: volume a cada 120 ms, dispositivo padrao a cada ~1,8 s
+        static void AudioTick()
         {
-            IIlhaEnum en = null;
-            IIlhaVolume ep = null;
-            string devId = null;
-            float lastLv = -1;
-            bool lastMute = false;
-            int k = 0;
-            while (true)
+            if (aWait > 0) { aWait--; return; }
+            try
             {
-                try
+                bool wantVol = IslandLook.On("volume"), wantDev = IslandLook.On("audio");
+                if (!wantVol && !wantDev) { aWait = 12; return; }
+                if (aEn == null) aEn = (IIlhaEnum)new MMDeviceEnumeratorCo();
+                if (aEp == null || aK % 15 == 0)
                 {
-                    bool wantVol = IslandLook.On("volume"), wantDev = IslandLook.On("audio");
-                    if (!wantVol && !wantDev) { Thread.Sleep(1500); continue; }
-                    if (en == null) en = (IIlhaEnum)new IlhaEnumCo();
-                    if (ep == null || k % 15 == 0)
+                    IIlhaDevice dev;
+                    if (aEn.GetDefaultAudioEndpoint(0, 1, out dev) == 0 && dev != null)
                     {
-                        IIlhaDevice dev;
-                        if (en.GetDefaultAudioEndpoint(0, 1, out dev) == 0 && dev != null)
+                        string id;
+                        dev.GetId(out id);
+                        if (id != aDevId || aEp == null)
                         {
-                            string id;
-                            dev.GetId(out id);
-                            if (id != devId || ep == null)
+                            Guid iid = typeof(IIlhaVolume).GUID;
+                            object o;
+                            aEp = dev.Activate(ref iid, 0x17, IntPtr.Zero, out o) == 0 ? (IIlhaVolume)o : null;
+                            if (aDevId != null && id != aDevId && wantDev)
                             {
-                                if (ep != null) { Marshal.ReleaseComObject(ep); ep = null; }
-                                Guid iid = typeof(IIlhaVolume).GUID;
-                                object o;
-                                if (dev.Activate(ref iid, 0x17, IntPtr.Zero, out o) == 0) ep = (IIlhaVolume)o;
-                                if (devId != null && id != devId && wantDev)
-                                {
-                                    string name = FriendlyName(dev);
-                                    Post(delegate { Flash(AudioDevice(name)); });
-                                }
-                                devId = id;
-                                lastLv = -1;
+                                string name = FriendlyName(dev);
+                                Post(delegate { Flash(AudioDevice(name)); });
                             }
-                            Marshal.ReleaseComObject(dev);
+                            aDevId = id;
+                            aLastLv = -1;
                         }
-                    }
-                    k++;
-                    if (ep != null)
-                    {
-                        float lv; bool mu;
-                        ep.GetMasterVolumeLevelScalar(out lv);
-                        ep.GetMute(out mu);
-                        if (lastLv >= 0 && wantVol && (Math.Abs(lv - lastLv) > 0.004 || mu != lastMute))
-                        {
-                            float l = lv; bool m = mu;
-                            Post(delegate { OnVolume(l, m); });
-                        }
-                        lastLv = lv; lastMute = mu;
                     }
                 }
-                catch (Exception)
+                aK++;
+                if (aEp != null)
                 {
-                    if (ep != null) { try { Marshal.ReleaseComObject(ep); } catch { } }
-                    ep = null; en = null; lastLv = -1;
-                    Thread.Sleep(2000);
+                    float lv; bool mu;
+                    aEp.GetMasterVolumeLevelScalar(out lv);
+                    aEp.GetMute(out mu);
+                    if (aLastLv >= 0 && wantVol && (Math.Abs(lv - aLastLv) > 0.004 || mu != aLastMute))
+                    {
+                        float l = lv; bool m = mu;
+                        Post(delegate { OnVolume(l, m); });
+                    }
+                    aLastLv = lv; aLastMute = mu;
                 }
-                Thread.Sleep(120);
+            }
+            catch (Exception)
+            {
+                // sem ReleaseComObject: o RCW e compartilhado com o resto do processo
+                aEp = null; aEn = null; aLastLv = -1;
+                aWait = 16;   // ~2 s
             }
         }
 
@@ -591,7 +591,8 @@ namespace Prisma
     }
 
     // ------------------------------------------------------------ Core Audio (copia minima so da Ilha, para nao depender do Volume.cs)
-    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class IlhaEnumCo { }
+    // o enumerador usa a classe MMDeviceEnumeratorCo de Volume.cs: duas classes [ComImport] com o mesmo CLSID
+    // fazem o .NET devolver o tipo errado e quebram a outra (o widget de volume ficava "mudo")
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IIlhaEnum

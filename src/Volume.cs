@@ -121,19 +121,26 @@ namespace Prisma
             return en.GetDefaultAudioEndpoint(eRender, eMultimedia, out dev) == 0 ? dev : null;
         }
 
-        // o dispositivo padrao pode mudar (fone, HDMI): busca de novo a cada uso, e barato
+        // o dispositivo padrao pode mudar (fone, HDMI): busca de novo a cada uso, e barato.
+        // Sem ReleaseComObject: o Windows devolve o mesmo objeto do endpoint para todo o processo e o .NET
+        // compartilha o RCW; liberar aqui quebrava quem guarda o endpoint (a Ilha le o volume numa thread propria)
         static IAudioEndpointVolume Endpoint()
         {
             try
             {
                 var dev = Device();
-                if (dev == null) return null;
+                if (dev == null) { LogOnce("audio: sem dispositivo padrao"); return null; }
                 Guid iid = IID_EndpointVolume;
                 object o;
-                return dev.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out o) == 0 ? (IAudioEndpointVolume)o : null;
+                int hr = dev.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out o);
+                if (hr != 0) { LogOnce("audio: Activate hr=0x" + hr.ToString("X8")); return null; }
+                return (IAudioEndpointVolume)o;
             }
-            catch { return null; }
+            catch (Exception ex) { LogOnce("audio endpoint: " + ex.GetType().Name + " " + ex.Message); return null; }
         }
+
+        static readonly HashSet<string> logged = new HashSet<string>();
+        static void LogOnce(string m) { if (logged.Add(m)) Log.Write(m); }
 
         public static bool Read(out float level, out bool muted)
         {
@@ -141,8 +148,7 @@ namespace Prisma
             var ep = Endpoint();
             if (ep == null) return false;
             try { ep.GetMasterVolumeLevelScalar(out level); ep.GetMute(out muted); return true; }
-            catch { return false; }
-            finally { Marshal.ReleaseComObject(ep); }
+            catch (Exception ex) { LogOnce("audio ler: " + ex.GetType().Name + " " + ex.Message); return false; }
         }
 
         public static void SetLevel(float level)
@@ -157,7 +163,6 @@ namespace Prisma
                 if (m && level > 0) ep.SetMute(false, ref g);
             }
             catch { }
-            finally { Marshal.ReleaseComObject(ep); }
         }
 
         public static void SetMuted(bool muted)
@@ -166,7 +171,6 @@ namespace Prisma
             if (ep == null) return;
             var g = Guid.Empty;
             try { ep.SetMute(muted, ref g); } catch { }
-            finally { Marshal.ReleaseComObject(ep); }
         }
 
         public static List<AudioApp> Apps()
