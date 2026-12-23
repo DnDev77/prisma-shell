@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -76,8 +77,33 @@ namespace Prisma
 
         const string SampleMd = "O erro vem do **`await` fora de uma função `async`** na linha 12.\n\n## Como corrigir\n\n1. Marque o handler como `async`\n2. Trate a falha com `try/catch`\n\n```ts\napp.get(\"/users/:id\", async (req, res) => {\n  const user = await db.users.findUnique({ where: { id: req.params.id } });\n  res.json(user);\n});\n```\n\n> Dica: rode `npm run lint` para achar outros casos.";
 
+        // estilos do Dock: um PNG por estilo, mais variacoes de indicador, cantos e ampliacao
+        static void SnapDock(string dir)
+        {
+            double w, h;
+            foreach (var s in DockLook.All)
+            {
+                var e = DockWindow.SnapContent(s[0], "dot", "", -1, out w, out h);
+                Save(e, w, h, Path.Combine(dir, "dock-" + s[0] + ".png"));
+            }
+            var m = DockWindow.SnapContent("glass", "bar", "pill", 4, out w, out h);
+            Save(m, w, h, Path.Combine(dir, "dock-glass-bar-pill-hover.png"));
+            m = DockWindow.SnapContent("compact", "none", "square", -1, out w, out h);
+            Save(m, w, h, Path.Combine(dir, "dock-compact-none-square.png"));
+            m = DockWindow.SnapContent("floating", "bar", "", 3, out w, out h);
+            Save(m, w, h, Path.Combine(dir, "dock-floating-bar-hover.png"));
+            int k = 2;
+            foreach (var mon in DockMonitors.All())
+            {
+                if (mon.Primary) continue;
+                m = DockWindow.SnapContent("glass", "dot", "", -1, mon.Device, out w, out h);
+                Save(m, w, h, Path.Combine(dir, "dock-monitor-" + (k++) + ".png"));
+            }
+        }
+
         public static void Run(string dir)
         {
+            if (Environment.GetCommandLineArgs().Any(a => a == "--only-dock")) { Directory.CreateDirectory(dir); AppIndex.Refresh(); Pump(1500); try { WindowTracker.Refresh(); } catch { } SnapDock(dir); Save(CustomizeWindow.SnapContent("Ajustes"), 1152, 900, Path.Combine(dir, "customize-settings.png")); Save(CustomizeWindow.SnapContent("Ajustes", "dock"), 1152, 900, Path.Combine(dir, "customize-dock.png")); return; }
             Directory.CreateDirectory(dir);
             AppIndex.Refresh();
             var until = DateTime.Now.AddSeconds(20);
@@ -108,6 +134,7 @@ namespace Prisma
             try { WindowTracker.Refresh(); } catch { }
             RECT wk; RECT mn = Native.PrimaryMonitor(out wk);
             Save(OverviewWindow.SnapContent(), mn.Width / App.Scale, mn.Height / App.Scale, Path.Combine(dir, "overview.png"));
+            SnapDock(dir);
             bool gamesReady = false;
             Games.Ready += delegate { gamesReady = true; };
             Games.Refresh(true);

@@ -86,13 +86,21 @@ namespace Prisma
             registered = Native.SHAppBarMessage(Native.ABM_NEW, ref abd) != 0;
         }
 
+        RECT reservedOn;
+
         public void Reserve(int heightPx)
         {
+            RECT work;
+            Reserve(heightPx, ReservedPx > 0 ? reservedOn : Native.PrimaryMonitor(out work));
+        }
+
+        // reserva a faixa de baixo do monitor 'mon' (cada Dock reserva no seu monitor)
+        public void Reserve(int heightPx, RECT mon)
+        {
             ReservedPx = heightPx;
+            reservedOn = mon;
             if (!registered) Register();
             if (!registered) return;
-            RECT work;
-            RECT mon = Native.PrimaryMonitor(out work);
             var abd = Data();
             abd.uEdge = Native.ABE_BOTTOM;
             abd.rc.Left = mon.Left; abd.rc.Right = mon.Right;
@@ -108,6 +116,7 @@ namespace Prisma
             var abd = Data();
             Native.SHAppBarMessage(Native.ABM_REMOVE, ref abd);
             registered = false;
+            ReservedPx = 0;
         }
 
         public void Handle(IntPtr wParam, IntPtr lParam)

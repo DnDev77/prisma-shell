@@ -86,6 +86,10 @@ namespace Prisma
         public bool IslandHover { get; set; }      // abre ao passar o mouse (desligado: so ao clicar)
         public string IslandToastTime { get; set; } // short, normal, long
         public List<string> IslandOff { get; set; } // atividades ao vivo desligadas (volume, battery, audio, caps...)
+        public string DockStyle { get; set; }      // glass, compact, floating, solid, light, accent
+        public string DockIndicator { get; set; }  // dot, bar, none (app aberto)
+        public string DockCorners { get; set; }    // "" (o estilo decide), pill, soft, square
+        public string DockMonitors { get; set; }   // all (um Dock por monitor), primary, mouse (segue o mouse)
 
         public Settings()
         {
@@ -148,6 +152,10 @@ namespace Prisma
             IslandHover = true;
             IslandToastTime = "normal";
             IslandOff = new List<string>();
+            DockStyle = "glass";
+            DockIndicator = "dot";
+            DockCorners = "";
+            DockMonitors = "all";
         }
     }
 
@@ -203,7 +211,7 @@ namespace Prisma
             catch (Exception ex) { Log.Write("config load: " + ex.Message); }
         }
 
-        public static void Save() { Save(S); }
+        public static void Save() { if (App.RenderOnly) return; Save(S); }  // --render-ui nunca grava (usa ajustes de exemplo)
 
         static void Save(Settings s)
         {
