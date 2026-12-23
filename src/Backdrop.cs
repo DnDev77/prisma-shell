@@ -81,9 +81,17 @@ namespace Prisma
         }
 
         // posicao em pixels de tela; fica logo abaixo de 'above' na ordem das janelas
-        public void Place(IntPtr above, int x, int y, int w, int h, int radius)
+        public void Place(IntPtr above, int x, int y, int w, int h, int radius) { Place(above, x, y, w, h, radius, true); }
+
+        int lastX = int.MinValue, lastY;
+
+        // force = false: nao chama o SetWindowPos se nada mudou (o Dock chama isto a cada quadro da ampliacao);
+        // o tick de 1 s usa force = true para reafirmar a ordem das janelas
+        public void Place(IntPtr above, int x, int y, int w, int h, int radius, bool force)
         {
             if (hwnd == IntPtr.Zero || w <= 0 || h <= 0) return;
+            if (!force && x == lastX && y == lastY && w == lastW && h == lastH && radius == lastR) return;
+            lastX = x; lastY = y;
             Native.SetWindowPos(hwnd, above == IntPtr.Zero ? new IntPtr(-1) : above, x, y, w, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             if (w != lastW || h != lastH || radius != lastR)
             {

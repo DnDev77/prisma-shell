@@ -146,6 +146,8 @@ namespace Prisma
             tint.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; BackgroundMenu().IsOpen = true; };
 
             MouseEnter += delegate { StartAnim(); };
+            MouseMove += delegate { StartAnim(); };
+            MouseLeave += delegate { StartAnim(); };
             DragOver += OnDragOver;
             DragLeave += delegate { SetDropTarget(null); };
             Drop += OnDrop;
@@ -171,7 +173,7 @@ namespace Prisma
                 if (!realGlass) { backdrop.Close(); backdrop = null; }
             }
             catch (Exception ex) { Log.Write("dock vidro: " + ex.Message); backdrop = null; realGlass = false; }
-            IsVisibleChanged += delegate { SyncBackdrop(); };
+            IsVisibleChanged += delegate { SyncBackdrop(true); };
             onWatch = delegate { CheckFullscreen(); };
             FullscreenWatch.Changed += onWatch;
             FullscreenWatch.Start();
@@ -181,7 +183,7 @@ namespace Prisma
                 // janela que acabou de entrar em tela cheia: nao traz o Dock de volta por cima dela
                 if (hiddenForFullscreen || !IsVisible || (fsConfirm != null && fsConfirm.IsEnabled)) return;
                 Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
-                SyncBackdrop();
+                SyncBackdrop(true);
             };
             WindowTracker.Changed += onWindows;
             if (main) Configure(); else ConfigureSelf();
@@ -600,8 +602,9 @@ namespace Prisma
             double x = 0;
             foreach (var it in list)
             {
-                if (it.Kind == ItemKind.Widget && !it.Widget.Wanted) { it.Visual.Visibility = Visibility.Collapsed; continue; }
-                if (it.Visual != null) it.Visual.Visibility = Visibility.Visible;
+                // so escreve a propriedade quando muda (Layout roda a cada quadro na ampliacao)
+                if (it.Kind == ItemKind.Widget && !it.Widget.Wanted) { if (it.Visual.Visibility != Visibility.Collapsed) it.Visual.Visibility = Visibility.Collapsed; continue; }
+                if (it.Visual != null && it.Visual.Visibility != Visibility.Visible) it.Visual.Visibility = Visibility.Visible;
                 it.X = x;
                 x += ItemWidth(it) + Gap;
             }
@@ -620,25 +623,42 @@ namespace Prisma
 
         double lastPillX = double.NaN, lastPillW, lastPillY, glassTop = double.NaN;
 
+        // geometrias reaproveitadas: na ampliacao a pilula muda de largura a cada quadro, sem alocar recortes novos
+        RectangleGeometry glassClip, holeClip, outerClip;
+        Border[] pillLayers;
+
         void PlacePill(double radius)
         {
             lastPillX = pillX; lastPillW = pillW; lastPillY = pillY; glassTop = Canvas.GetTop(glass);
-            foreach (var b in new[] { shadow, tint, grain, sheen, rim })
+            bool newRadius = radius != pillRadius;
+            if (pillLayers == null) pillLayers = new[] { shadow, tint, grain, sheen, rim };
+            foreach (var b in pillLayers)
             {
                 Canvas.SetLeft(b, pillX); Canvas.SetTop(b, pillY);
                 b.Width = pillW; b.Height = PillH;
-                b.CornerRadius = new CornerRadius(radius);
+                if (newRadius) b.CornerRadius = new CornerRadius(radius);
             }
             Canvas.SetLeft(inner, pillX + 1); Canvas.SetTop(inner, pillY + 1);
             inner.Width = Math.Max(0, pillW - 2); inner.Height = PillH - 2;
-            inner.CornerRadius = new CornerRadius(Math.Max(0, radius - 1));
-            var clipRect = new Rect(pillX, pillY - Canvas.GetTop(glass), pillW, PillH);
-            glass.Clip = new RectangleGeometry(clipRect, radius, radius);
+            if (newRadius) inner.CornerRadius = new CornerRadius(Math.Max(0, radius - 1));
             pillRadius = radius;
+            if (glass.Visibility == Visibility.Visible)
+            {
+                if (glassClip == null) { glassClip = new RectangleGeometry(); glass.Clip = glassClip; }
+                glassClip.Rect = new Rect(pillX, pillY - Canvas.GetTop(glass), pillW, PillH);
+                glassClip.RadiusX = glassClip.RadiusY = radius;
+            }
+            if (shadow.Visibility != Visibility.Visible) return;
+            if (holeClip == null)
+            {
+                holeClip = new RectangleGeometry();
+                outerClip = new RectangleGeometry();
+                shadowHost.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, outerClip, holeClip);
+            }
             shadowHost.Width = WinW; shadowHost.Height = WinH;
-            shadowHost.Clip = new CombinedGeometry(GeometryCombineMode.Exclude,
-                new RectangleGeometry(new Rect(-80, -80, WinW + 160, WinH + 160)),
-                new RectangleGeometry(new Rect(pillX, pillY, pillW, PillH), radius, radius));
+            outerClip.Rect = new Rect(-80, -80, WinW + 160, WinH + 160);
+            holeClip.Rect = new Rect(pillX, pillY, pillW, PillH);
+            holeClip.RadiusX = holeClip.RadiusY = radius;
         }
 
         void PlaceItems()
@@ -692,17 +712,21 @@ namespace Prisma
         {
             if (animating || !Config.S.Magnify) return;
             animating = true;
-            lastFrame = DateTime.Now;
+            lastFrame = DateTime.UtcNow;
             CompositionTarget.Rendering += OnFrame;
         }
 
+        POINT lastCursor;
+
         void OnFrame(object sender, EventArgs e)
         {
-            var now = DateTime.Now;
+            var now = DateTime.UtcNow;
             double dt = Math.Min(0.05, (now - lastFrame).TotalSeconds);
             lastFrame = now;
             POINT p;
             Native.GetCursorPos(out p);
+            bool still = p.X == lastCursor.X && p.Y == lastCursor.Y;
+            lastCursor = p;
             double mx = p.X / scale - monLeft, my = p.Y / scale - Top - slide.Y;
             // centros em repouso (todos com tamanho S)
             double x = 0;
@@ -717,7 +741,7 @@ namespace Prisma
             double restX = (WinW - restW) / 2 + PadX;
             hovering = mx >= pillX - 6 && mx <= pillX + pillW + 6 && my >= pillY - (MaxS - S) - 8 && my <= WinH;
             double sigma = S * 1.35;
-            bool settled = true;
+            bool settled = true, moved = false;
             double k = 1 - Math.Exp(-dt * 22);
             foreach (var it in list)
             {
@@ -729,13 +753,18 @@ namespace Prisma
                     goal = S + (MaxS - S) * Math.Exp(-(d * d) / (2 * sigma * sigma));
                 }
                 it.Goal = goal;
+                double before = it.Size;
                 it.Size += (goal - it.Size) * k;
                 if (Math.Abs(goal - it.Size) > 0.15) settled = false;
                 else it.Size = goal;
+                if (it.Size != before) moved = true;
             }
-            Layout();
-            if (label.Opacity > 0 && labelFor != null) PlaceLabel(labelFor);
-            if (!hovering && settled)
+            // nada mudou neste quadro: nao refaz o layout (a janela transparente seria redesenhada inteira)
+            if (moved) Layout();
+            if (moved && label.Opacity > 0 && labelFor != null) PlaceLabel(labelFor);
+            // parado: sai do laco de quadros, inclusive com o cursor em cima do Dock. Volta no MouseMove
+            // (ou pelo AutoHideTick, se o cursor andar sem a janela perceber)
+            if (settled && (!hovering || still))
             {
                 animating = false;
                 CompositionTarget.Rendering -= OnFrame;
@@ -982,7 +1011,7 @@ namespace Prisma
                 bool layoutNeeded = list.Any(i => i.Kind == ItemKind.Widget && (i.Widget.Wanted != (i.Visual.Visibility == Visibility.Visible)));
                 if (layoutNeeded) Layout();
             }
-            SyncBackdrop(); // mantem o desfoque logo abaixo do Dock na ordem das janelas
+            SyncBackdrop(true); // mantem o desfoque logo abaixo do Dock na ordem das janelas
         }
 
         void UpdateTrash(bool force)
@@ -1094,6 +1123,8 @@ namespace Prisma
             POINT p;
             Native.GetCursorPos(out p);
             if (main && DockMonitors.Mode == "mouse" && FollowMouse(p)) return;
+            // ampliacao parada com o cursor em cima: se o cursor andou (ex.: saiu por uma area transparente), reavalia
+            if (!animating && hovering && (p.X != lastCursor.X || p.Y != lastCursor.Y)) StartAnim();
             if (!Config.S.AutoHide || hiddenForFullscreen)
             {
                 if (autoHidden) { autoHidden = false; SlideTo(Ui.Anim(0, 220, Ui.EaseOut)); }
@@ -1135,7 +1166,10 @@ namespace Prisma
 
         void OnSlideFrame(object s, EventArgs e) { SyncBackdrop(); }
 
-        void SyncBackdrop()
+        void SyncBackdrop() { SyncBackdrop(false); }
+
+        // force: reafirma a ordem das janelas mesmo sem mudar de lugar (tick, troca de janela)
+        void SyncBackdrop(bool force)
         {
             if (backdrop == null || !realGlass) return;
             if (!IsVisible || pillW <= 0 || !look.Blur)
@@ -1143,11 +1177,11 @@ namespace Prisma
                 if (backdrop.IsVisible) backdrop.Hide();
                 return;
             }
-            if (!backdrop.IsVisible) backdrop.Show();
+            if (!backdrop.IsVisible) { backdrop.Show(); force = true; }
             int x = (int)Math.Round(monitor.Left + pillX * scale);
             int y = (int)Math.Round((Top + pillY + slide.Y) * scale);
             int w = (int)Math.Round(pillW * scale), h = (int)Math.Round(PillH * scale);
-            backdrop.Place(hwnd, x, y, w, h, (int)Math.Round(pillRadius * scale));
+            backdrop.Place(hwnd, x, y, w, h, (int)Math.Round(pillRadius * scale), force);
         }
 
         // --render-ui: o Dock num estilo, recortado em volta da pilula, sobre o papel de parede (sem mostrar a janela).
