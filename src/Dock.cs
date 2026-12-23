@@ -159,9 +159,13 @@ namespace Prisma
             }
             catch (Exception ex) { Log.Write("dock vidro: " + ex.Message); backdrop = null; realGlass = false; }
             IsVisibleChanged += delegate { SyncBackdrop(); };
+            FullscreenWatch.Changed += delegate { CheckFullscreen(); };
+            FullscreenWatch.Start();
             WindowTracker.Changed += delegate
             {
-                if (hiddenForFullscreen || !IsVisible) return;
+                CheckFullscreen();
+                // janela que acabou de entrar em tela cheia: nao traz o Dock de volta por cima dela
+                if (hiddenForFullscreen || !IsVisible || (fsConfirm != null && fsConfirm.IsEnabled)) return;
                 Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
                 SyncBackdrop();
             };
@@ -869,7 +873,7 @@ namespace Prisma
             tickCount++;
             foreach (var it in list) if (it.Widget != null) it.Widget.Tick();
             if (App.TakeOver) ExplorerTaskbar.Enforce();
-            CheckFullscreen();
+            OnTickFullscreen();
             if (tickCount % 3 == 0) UpdateTrash(false);
             if (tickCount % 2 == 0)
             {
@@ -905,24 +909,43 @@ namespace Prisma
             });
         }
 
-        int fullscreenTicks;
+        DispatcherTimer fsConfirm;
 
+        // Tela cheia: chamado pelo tick de 1 s, pela troca/redimensionamento da janela em foco (FullscreenWatch)
+        // e pelo aviso ABN_FULLSCREENAPP do AppBar. Esconde depois de uma confirmacao curta (telas passageiras,
+        // como o recorte de tela, nao fazem o Dock piscar) e volta na hora quando sai da tela cheia.
         void CheckFullscreen()
         {
             bool fs = WindowTracker.FullscreenForeground();
-            GameHud.Update(fs);
-            // so esconde depois de 2 s seguidos em tela cheia: telas passageiras (recorte, Alt+Tab) nao fazem o Dock piscar
-            fullscreenTicks = fs ? fullscreenTicks + 1 : 0;
-            bool hide = fullscreenTicks >= 2;
-            if (hide != hiddenForFullscreen)
+            if (fs && !hiddenForFullscreen)
             {
-                hiddenForFullscreen = hide;
-                if (hide) Hide(); else { Show(); Layout(); }
-                if (Island.Instance != null) Island.Instance.SetFullscreen(hide);
+                if (fsConfirm == null)
+                {
+                    fsConfirm = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+                    fsConfirm.Tick += delegate { fsConfirm.Stop(); if (WindowTracker.FullscreenForeground()) SetFullscreenHidden(true); };
+                }
+                if (!fsConfirm.IsEnabled) fsConfirm.Start();
                 return;
             }
+            if (fsConfirm != null && !fs) fsConfirm.Stop();
+            if (!fs && hiddenForFullscreen) { SetFullscreenHidden(false); return; }
             // seguranca: o Dock nunca fica sumido sem motivo
             if (!hiddenForFullscreen && !IsVisible) { Log.Write("dock: estava escondido sem motivo, mostrando de novo"); Show(); Layout(); }
+        }
+
+        void SetFullscreenHidden(bool hide)
+        {
+            if (hide == hiddenForFullscreen) return;
+            hiddenForFullscreen = hide;
+            if (hide) Hide(); else { Show(); Layout(); }
+            if (Island.Instance != null) Island.Instance.SetFullscreen(hide);
+            GameHud.Update(hide);
+        }
+
+        void OnTickFullscreen()
+        {
+            CheckFullscreen();
+            GameHud.Update(hiddenForFullscreen);
             if (!hiddenForFullscreen && hwnd != IntPtr.Zero && tickCount % 3 == 0)
                 Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // continua por cima (NOSIZE|NOMOVE|NOACTIVATE)
         }
