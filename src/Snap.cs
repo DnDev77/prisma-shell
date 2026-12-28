@@ -56,6 +56,7 @@ namespace Prisma
             Agents.Sessions.Add(new AgentSession { Id = "b", Source = "codex", Cwd = @"D:\projects\game-jam", State = "done", Detail = "Adicionei o sistema de inventário e os testes passaram" });
             Agents.ClaudeProcs = 1; Agents.CodexProcs = 1;
             AiTools.Get("claude").Running = 1; AiTools.Get("codex").Running = 1; AiTools.Get("gemini").Running = 1;
+            foreach (var a in AiApps.All) a.Running = true;
             Config.S.HomeWidgets = new List<string> { "weather", "world", "countdown", "agents", "system" };
             Config.S.HomeStats = true;
             Config.S.WeatherCity = "Lisboa";
@@ -92,18 +93,30 @@ namespace Prisma
             Save(m, w, h, Path.Combine(dir, "dock-compact-none-square.png"));
             m = DockWindow.SnapContent("floating", "bar", "", 3, out w, out h);
             Save(m, w, h, Path.Combine(dir, "dock-floating-bar-hover.png"));
-            int k = 2;
-            foreach (var mon in DockMonitors.All())
+            // cada monitor, em cada borda, normal e lotado (todos os widgets): nada pode sair cortado
+            int k = 1;
+            var widgets = Config.S.Widgets;
+            var places = Config.S.DockPlaces;
+            Config.S.DockPlaces = new Dictionary<string, string>();
+            foreach (var mon in DockMonitors.All().OrderByDescending(x => x.Primary))
             {
-                if (mon.Primary) continue;
-                m = DockWindow.SnapContent("glass", "dot", "", -1, mon.Device, out w, out h);
-                Save(m, w, h, Path.Combine(dir, "dock-monitor-" + (k++) + ".png"));
+                foreach (var edge in new[] { "bottom", "left", "right" })
+                    foreach (bool full in new[] { false, true })
+                    {
+                        DockMonitors.SetPlace(mon, edge);
+                        Config.S.Widgets = full ? DockWidget.All.ToList() : widgets;
+                        m = DockWindow.SnapContent("glass", "dot", "", full ? -1 : 2, mon.Device, out w, out h);
+                        Save(m, w, h, Path.Combine(dir, "dock-monitor-" + k + "-" + edge + (full ? "-cheio" : "") + ".png"));
+                    }
+                k++;
             }
+            Config.S.Widgets = widgets;
+            Config.S.DockPlaces = places;
         }
 
         public static void Run(string dir)
         {
-            if (Environment.GetCommandLineArgs().Any(a => a == "--only-dock")) { Directory.CreateDirectory(dir); AppIndex.Refresh(); Pump(1500); try { WindowTracker.Refresh(); } catch { } SnapDock(dir); Save(CustomizeWindow.SnapContent("Ajustes"), 1152, 900, Path.Combine(dir, "customize-settings.png")); Save(CustomizeWindow.SnapContent("Ajustes", "dock"), 1152, 900, Path.Combine(dir, "customize-dock.png")); return; }
+            if (Environment.GetCommandLineArgs().Any(a => a == "--only-dock")) { Directory.CreateDirectory(dir); AppIndex.Refresh(); Pump(1500); try { WindowTracker.Refresh(); } catch { } SnapDock(dir); Save(CustomizeWindow.SnapContent("Ajustes"), 1152, 900, Path.Combine(dir, "customize-settings.png")); Save(CustomizeWindow.SnapContent("Ajustes", "dock"), 1152, 900, Path.Combine(dir, "customize-dock.png")); Save(CustomizeWindow.SnapContent("Ajustes", "posicao do dock"), 1152, 900, Path.Combine(dir, "customize-dock-posicao.png")); return; }
             Directory.CreateDirectory(dir);
             AppIndex.Refresh();
             var until = DateTime.Now.AddSeconds(20);
@@ -143,7 +156,7 @@ namespace Prisma
             Save(GamesWindow.SnapContent(), 1160, 760, Path.Combine(dir, "games.png"));
             Save(GameHud.SnapContent(), 520, 60, Path.Combine(dir, "gamehud.png"));
             var aw = DockWidget.Create("agents", 52) as AgentsWidget;
-            if (aw != null) { var al = aw.SnapList(); var ab = new Border { Width = 330, Padding = new Thickness(14), Background = new SolidColorBrush(Color.FromRgb(20, 18, 26)), Child = al }; Save(ab, 330, 520, Path.Combine(dir, "agents-popup.png")); }
+            if (aw != null) { var al = aw.SnapList(); var ab = new Border { Width = 330, Padding = new Thickness(14), Background = new SolidColorBrush(Color.FromRgb(20, 18, 26)), Child = al }; Save(ab, 330, 600, Path.Combine(dir, "agents-popup.png")); }
             Save(ControlCenter.SnapContent(), 420, 560, Path.Combine(dir, "control-center.png"));
             Save(SnapBar.SnapContent(), 520, 110, Path.Combine(dir, "snap-layouts.png"));
             Save(CustomizeWindow.SnapContent("Ajustes", "janelas e sistema"), 1152, 732, Path.Combine(dir, "customize-sistemas.png"));

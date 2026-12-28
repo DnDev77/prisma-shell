@@ -91,27 +91,30 @@ namespace Prisma
         }
 
         RECT reservedOn;
+        uint reservedEdge = Native.ABE_BOTTOM;
 
-        public void Reserve(int heightPx)
+        // reserva a faixa do Dock numa borda do monitor 'mon' (cada Dock reserva no seu monitor)
+        public void Reserve(int px, RECT mon, uint edge)
         {
-            RECT work;
-            Reserve(heightPx, ReservedPx > 0 ? reservedOn : Native.PrimaryMonitor(out work));
-        }
-
-        // reserva a faixa de baixo do monitor 'mon' (cada Dock reserva no seu monitor)
-        public void Reserve(int heightPx, RECT mon)
-        {
-            ReservedPx = heightPx;
+            ReservedPx = px;
             reservedOn = mon;
+            reservedEdge = edge;
             if (!registered) Register();
             if (!registered) return;
             var abd = Data();
-            abd.uEdge = Native.ABE_BOTTOM;
-            abd.rc.Left = mon.Left; abd.rc.Right = mon.Right;
-            abd.rc.Bottom = mon.Bottom; abd.rc.Top = mon.Bottom - heightPx;
+            abd.uEdge = edge;
+            abd.rc = mon;
+            Cut(ref abd.rc, px, edge);
             Native.SHAppBarMessage(Native.ABM_QUERYPOS, ref abd);
-            abd.rc.Top = abd.rc.Bottom - heightPx;
+            Cut(ref abd.rc, px, edge);
             Native.SHAppBarMessage(Native.ABM_SETPOS, ref abd);
+        }
+
+        static void Cut(ref RECT r, int px, uint edge)
+        {
+            if (edge == Native.ABE_LEFT) r.Right = r.Left + px;
+            else if (edge == Native.ABE_RIGHT) r.Left = r.Right - px;
+            else r.Top = r.Bottom - px;
         }
 
         public void Remove()
@@ -128,7 +131,7 @@ namespace Prisma
             uint code = (uint)wParam.ToInt64();
             if (code == Native.ABN_POSCHANGED)
             {
-                if (ReservedPx > 0) Reserve(ReservedPx);
+                if (ReservedPx > 0) Reserve(ReservedPx, reservedOn, reservedEdge);
                 var p = PositionChanged;
                 if (p != null) p();
             }

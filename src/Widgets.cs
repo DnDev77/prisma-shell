@@ -40,7 +40,35 @@ namespace Prisma
         public virtual void Tick() { }
         public virtual bool Wanted { get { return true; } }
 
-        // Popup de vidro ancorado acima do widget.
+        // ---- versao quadrada, para o Dock em pe: icone (ou uma linha grande) e um texto curto embaixo
+        protected virtual string MiniTop { get { return null; } }     // null = usa o icone do widget
+        protected virtual string MiniText { get { return ""; } }
+        protected virtual string MiniGlyph { get { return Glyph(Id); } }
+        TextBlock miniTop, miniText;
+
+        public virtual void Compact()
+        {
+            Width = H;
+            miniTop = MiniTop != null ? Ui.Display("", H * 0.33, Theme.TextBrush, FontWeights.SemiBold) : Ui.Glyph("", H * 0.34, Theme.AccentLightBrush);
+            miniText = MiniTop != null ? Ui.Display("", H * 0.33, Theme.AccentLightBrush, FontWeights.SemiBold) : Ui.Text("", H * 0.21, Theme.TextBrush, FontWeights.SemiBold);
+            miniTop.HorizontalAlignment = miniText.HorizontalAlignment = HorizontalAlignment.Center;
+            var col = Ui.Col(miniTop, Ui.M(miniText, 0, MiniTop != null ? -H * 0.08 : 1, 0, 0));
+            col.VerticalAlignment = VerticalAlignment.Center;
+            Child = col;
+            TickMini();
+        }
+
+        public void TickMini()
+        {
+            if (miniTop == null) return;
+            string a = MiniTop ?? MiniGlyph, b = MiniText ?? "";
+            if (miniTop.Text != a) miniTop.Text = a;
+            if (miniText.Text != b) miniText.Text = b;
+            var v = b.Length > 0 ? Visibility.Visible : Visibility.Collapsed;   // sem texto, o icone fica no centro
+            if (miniText.Visibility != v) miniText.Visibility = v;
+        }
+
+        // Popup de vidro ancorado ao widget, para dentro da tela.
         protected void ShowPopup(FrameworkElement content, double w, double h)
         {
             GlassPopup.Open(this, content, w, h);
@@ -144,6 +172,9 @@ namespace Prisma
             Tick();
         }
 
+        protected override string MiniTop { get { return DateTime.Now.ToString("HH", Br); } }
+        protected override string MiniText { get { return DateTime.Now.ToString("mm", Br); } }
+
         public override void Tick()
         {
             var n = DateTime.Now;
@@ -167,6 +198,8 @@ namespace Prisma
             MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; ShowPopup(MonthView.Build(), 300, 318); };
             Tick();
         }
+
+        protected override string MiniText { get { return DateTime.Today.ToString("ddd", Br).TrimEnd('.') + " " + DateTime.Today.Day; } }
 
         public override void Tick()
         {
@@ -295,6 +328,7 @@ namespace Prisma
         public static void Snooze(int min) { NextDue = DateTime.Now.AddMinutes(min); firedOnce = false; }
 
         public override bool Wanted { get { return Active != null; } }
+        protected override string MiniText { get { return big.Text; } }
 
         public override void Tick()
         {
@@ -409,6 +443,15 @@ namespace Prisma
 
         public override bool Wanted { get { return Media.Current != null; } }
 
+        // em pe: so a capa, ocupando o quadrado
+        Border miniArt;
+        public override void Compact()
+        {
+            Width = H;
+            Child = miniArt = new Border();
+            Update();
+        }
+
         void Update()
         {
             var m = Media.Current;
@@ -418,6 +461,10 @@ namespace Prisma
             playGlyph.Text = m.Playing ? "\uE769" : "\uE768";
             if (m.Art != null) art.Background = new ImageBrush(m.Art) { Stretch = Stretch.UniformToFill };
             else art.Background = Theme.B(0xFFFFFF, 30);
+            if (miniArt == null) return;
+            miniArt.Background = m.Art != null ? art.Background : Brushes.Transparent;
+            miniArt.Child = m.Art != null ? null : Ui.VCenter(Ui.Glyph(Glyph(Id), H * 0.4, Theme.AccentLightBrush));
+            if (miniArt.Child != null) ((FrameworkElement)miniArt.Child).HorizontalAlignment = HorizontalAlignment.Center;
         }
     }
 
@@ -460,6 +507,8 @@ namespace Prisma
         {
             if (++tick % 4 == 0) Scan();
         }
+
+        protected override string MiniText { get { return servers.Count > 0 ? servers.Count.ToString() : ""; } }
 
         void Scan()
         {
@@ -558,6 +607,8 @@ namespace Prisma
             MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; AppIndex.Open("taskmgr.exe", null); };
             Tick();
         }
+
+        protected override string MiniText { get { return cpuText.Text.Replace("CPU ", "").Replace("CPU", ""); } }
 
         static Border Bar(double h) { return new Border { Height = h * 0.09, CornerRadius = new CornerRadius(2), Background = Theme.AccentLightBrush, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 }; }
         static Border Track(Border bar, double h) { return new Border { Height = h * 0.09, CornerRadius = new CornerRadius(2), Background = Theme.B(0xFFFFFF, 30), Child = bar, Margin = new Thickness(0, 2, 0, 0) }; }

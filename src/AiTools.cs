@@ -90,7 +90,7 @@ namespace Prisma
     // Para onde vão as perguntas feitas na busca e na Home.
     public class AssistantDef
     {
-        public string Id, Name, Tool, Web, Note;
+        public string Id, Name, Tool, Web, Note, App;   // App: abre no app de desktop (AiApps)
         public bool Vision;   // consegue olhar uma captura de tela
     }
 
@@ -104,6 +104,8 @@ namespace Prisma
             new AssistantDef { Id = "copilot", Name = "Copilot", Tool = "copilot", Web = "https://copilot.microsoft.com/?q=", Note = "Copilot CLI, resposta aqui mesmo" },
             new AssistantDef { Id = "qwen", Name = "Qwen", Tool = "qwen", Web = "https://chat.qwen.ai/?q=", Vision = true, Note = "Qwen Code, resposta aqui mesmo" },
             new AssistantDef { Id = "ollama", Name = "Ollama", Tool = null, Web = null, Note = "Modelo local, sem internet" },
+            new AssistantDef { Id = "claude-app", Name = "Claude (app)", App = "claude", Web = "https://claude.ai/new?q=", Note = "Abre no app do Claude, com a pergunta escrita" },
+            new AssistantDef { Id = "chatgpt-app", Name = "ChatGPT (app)", App = "chatgpt", Web = "https://chatgpt.com/?q=", Note = "Abre no app do ChatGPT, com a pergunta escrita" },
             new AssistantDef { Id = "chatgpt", Name = "ChatGPT", Tool = null, Web = "https://chatgpt.com/?q=", Note = "Abre no navegador" },
             new AssistantDef { Id = "perplexity", Name = "Perplexity", Tool = null, Web = "https://www.perplexity.ai/search?q=", Note = "Abre no navegador" }
         };
@@ -124,6 +126,9 @@ namespace Prisma
         public static bool CanInline(AssistantDef a) { return Exe(a) != null; }
         public static bool Inline { get { return CanInline(Current); } }
 
+        // A pergunta vai para o app de desktop? (instalado e com link)
+        public static bool ToApp { get { return Current.App != null && AiApps.Url(AiApps.Get(Current.App), "") != null; } }
+
         // Quem olha a tela (Win+Shift+A): o atual, se enxerga; senão o Claude Code ou o Codex instalados.
         public static AssistantDef ForImage()
         {
@@ -140,6 +145,8 @@ namespace Prisma
         public static string WebUrl(string q)
         {
             var c = Current;
+            string app = c.App != null ? AiApps.Url(AiApps.Get(c.App), q) : null;
+            if (app != null) return app;
             string w = c.Web ?? "https://claude.ai/new?q=";
             return w + Uri.EscapeDataString(q ?? "");
         }

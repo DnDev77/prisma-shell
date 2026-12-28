@@ -77,7 +77,7 @@ namespace Prisma
         public const int MA_NOACTIVATE = 3;
         public const uint ABM_NEW = 0, ABM_REMOVE = 1, ABM_QUERYPOS = 2, ABM_SETPOS = 3, ABM_GETSTATE = 4, ABM_SETSTATE = 10;
         public const uint ABN_POSCHANGED = 1, ABN_FULLSCREENAPP = 2;
-        public const uint ABE_BOTTOM = 3, ABS_AUTOHIDE = 1, ABS_ALWAYSONTOP = 2;
+        public const uint ABE_LEFT = 0, ABE_RIGHT = 2, ABE_BOTTOM = 3, ABS_AUTOHIDE = 1, ABS_ALWAYSONTOP = 2;
         public const uint MONITOR_DEFAULTTONEAREST = 2, MONITOR_DEFAULTTOPRIMARY = 1;
         public const int DWMWA_CLOAKED = 14;
         public const uint SPI_GETDESKWALLPAPER = 0x0073, SPI_SETWORKAREA = 0x002F, SPI_GETWORKAREA = 0x0030;

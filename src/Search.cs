@@ -838,7 +838,7 @@ namespace Prisma
                 if (AskSession.Available)
                     ordered.Add(new SearchResult { Title = "Perguntar ao " + ai + ": “" + query + "”", Subtitle = "Resposta aqui mesmo · Ctrl+↵ abre no " + toolName, Badge = "IA", Glyph = "\uE8BD", Stay = true, Run = delegate { SearchWindow.AskInline(prompt); }, AltRun = delegate { Agents.NewSession(tool, prompt); }, AltHint = toolName });
                 else
-                    ordered.Add(new SearchResult { Title = "Perguntar ao " + ai + ": “" + query + "”", Subtitle = "Ctrl+↵ manda pro " + toolName + " no projeto atual", Badge = "IA", Glyph = "\uE8BD", Run = delegate { AppIndex.Open(aiUrl, null); }, AltRun = delegate { Agents.NewSession(tool, prompt); }, AltHint = toolName });
+                    ordered.Add(new SearchResult { Title = "Perguntar ao " + ai + ": “" + query + "”", Subtitle = (Assistants.ToApp ? "Abre no app, com a pergunta escrita · " : "") + "Ctrl+↵ manda pro " + toolName + " no projeto atual", Badge = "IA", Glyph = "\uE8BD", Run = delegate { AppIndex.Open(aiUrl, null); }, AltRun = delegate { Agents.NewSession(tool, prompt); }, AltHint = toolName });
             }
             string webTerm = query;
             ordered.Add(new SearchResult { Title = "Pesquisar “" + query + "” na web", Subtitle = "Google", Badge = "Web", Glyph = "\uE774", Run = delegate { AppIndex.Open("https://www.google.com/search?q=" + Uri.EscapeDataString(webTerm), null); } });

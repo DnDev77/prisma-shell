@@ -297,7 +297,8 @@ namespace Prisma
                 if (s.State == "waiting" && idle > 3 && !Pending.Any(p => p.SessionId == s.Id)) { s.State = "done"; changed = true; }
                 else if (s.State == "working" && idle > 20) { s.State = "idle"; s.Detail = "Sem atividade"; changed = true; }
             }
-            if (ClaudeProcs == 0 && scanned) foreach (var s in Sessions.Where(x => x.Source == "claude" && (DateTime.Now - x.Updated).TotalSeconds > 20).ToList()) { Sessions.Remove(s); changed = true; }
+            // (o Claude Code tambem roda dentro do app do Claude: com ele aberto, nao da para concluir isso)
+            if (ClaudeProcs == 0 && scanned && !AiApps.Get("claude").Running) foreach (var s in Sessions.Where(x => x.Source == "claude" && (DateTime.Now - x.Updated).TotalSeconds > 20).ToList()) { Sessions.Remove(s); changed = true; }
             if (changed) Raise();
         }
 
@@ -312,6 +313,7 @@ namespace Prisma
         {
             var tools = AiTools.All;
             var counts = new int[tools.Count];
+            var open = new HashSet<AiApp>();
             try
             {
                 foreach (var p in System.Diagnostics.Process.GetProcesses())
@@ -319,6 +321,11 @@ namespace Prisma
                     string n = p.ProcessName.ToLowerInvariant();
                     int id = p.Id;
                     p.Dispose();
+                    if (n == "claude" || n == "chatgpt" || n == "codex")
+                    {
+                        var app = AiApps.FromPath(Native.ProcessPath((uint)id));
+                        if (app != null) { open.Add(app); continue; }   // app de desktop, nao e a CLI
+                    }
                     for (int i = 0; i < tools.Count; i++)
                     {
                         var t = tools[i];
@@ -326,7 +333,7 @@ namespace Prisma
                         foreach (var pn in t.Procs) if (t.Id == "codex" ? n.StartsWith(pn) : n == pn) { hit = true; break; }
                         if (!hit) continue;
                         string path = (Native.ProcessPath((uint)id) ?? "").ToLowerInvariant();
-                        if (path.Contains("anthropicclaude") || path.Contains("\\windowsapps\\")) continue; // apps de desktop (Claude, Copilot)
+                        if (path.Contains("\\windowsapps\\")) continue; // outros apps de desktop (Copilot)
                         counts[i]++;
                     }
                 }
@@ -364,6 +371,7 @@ namespace Prisma
                 scanned = true;
                 bool diff = false;
                 for (int i = 0; i < tools.Count; i++) if (tools[i].Running != result[i]) { tools[i].Running = result[i]; diff = true; }
+                foreach (var a in AiApps.All) if (a.Running != open.Contains(a)) { a.Running = !a.Running; diff = true; }
                 if (!diff) return;
                 ClaudeProcs = AiTools.Get("claude").Running;
                 CodexProcs = AiTools.Get("codex").Running;
@@ -377,11 +385,13 @@ namespace Prisma
         public static void Focus(AgentSession s)
         {
             var wins = WindowTracker.Windows.Where(w => w.Exe != null && TerminalExes.Contains(Path.GetFileName(w.Exe).ToLowerInvariant())).ToList();
-            if (wins.Count == 0) return;
             AppWindow best = null;
             if (s != null && s.Project != null) best = wins.FirstOrDefault(w => w.Title != null && w.Title.IndexOf(s.Project, StringComparison.OrdinalIgnoreCase) >= 0);
             if (best == null) best = wins.FirstOrDefault(w => w.Title != null && (w.Title.Contains("✳") || w.Title.IndexOf("claude", StringComparison.OrdinalIgnoreCase) >= 0 || w.Title.IndexOf("codex", StringComparison.OrdinalIgnoreCase) >= 0));
-            if (best == null) best = wins[0];
+            // nenhum terminal com cara de agente: a sessao pode estar no app de desktop
+            if (best == null && s != null) best = AiApps.Window(AiApps.Get(s.Source == "codex" ? "chatgpt" : "claude"));
+            if (best == null) best = wins.FirstOrDefault();
+            if (best == null) return;
             WindowTracker.Activate(best.Hwnd);
         }
 

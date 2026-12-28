@@ -74,6 +74,8 @@ namespace Prisma
             ai.Items.Add(new Pkg { Name = "Qwen Code", Special = "npm:@qwen-code/qwen-code" });
             ai.Add("Ollama", "Ollama.Ollama");
             l.Add(ai);
+            l.Add(new Pack { Key = "aiapps", Title = "Apps de IA", Desc = "Claude e ChatGPT no desktop, também na busca e na Ilha", Glyph = "\uE8BD" }
+                .Add("Claude", "Anthropic.Claude").Add("ChatGPT", "9PLM9XGG6VKS"));
             l.Add(new Pack { Key = "mobile", Title = "Mobile", Desc = "Android Studio", Glyph = "\uE8EA" }.Add("Android Studio", "Google.AndroidStudio"));
             l.Add(new Pack { Key = "browsers", Title = "Navegadores", Desc = "Chrome e Firefox para testar", Glyph = "\uE774" }.Add("Google Chrome", "Google.Chrome").Add("Firefox", "Mozilla.Firefox"));
             return l;

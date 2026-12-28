@@ -333,6 +333,8 @@ namespace Prisma
             Tick();
         }
 
+        public override void Compact() { Width = H; }   // ja e quase quadrado
+
         public override void Tick()
         {
             float v; bool m;

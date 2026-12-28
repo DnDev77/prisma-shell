@@ -337,14 +337,15 @@ namespace Prisma
             {
                 new SRow("Aparência", "\uE790", "Cor de destaque", "Uma cor só, em todo o shell", "Aplica na hora: o shell reinicia em um segundo e os papéis de parede do Prisma são refeitos na nova cor. Aceita qualquer cor em hexadecimal, como FF6A3D.", () => AccentPicker()),
                 new SRow("Dock", "\uE8A3", "Ampliação", "Ícones crescem sob o cursor", null, () => Ui.Toggle(Config.S.Magnify, v => { Config.S.Magnify = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
-                new SRow("Dock", "\uE73F", "Ocultar automaticamente", "Fica escondido e sobe por cima das janelas ao passar o mouse embaixo", null, () => Ui.Toggle(Config.S.AutoHide, v => { Config.S.AutoHide = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
+                new SRow("Dock", "\uE73F", "Ocultar automaticamente", "Fica escondido e aparece ao encostar o mouse na borda", null, () => Ui.Toggle(Config.S.AutoHide, v => { Config.S.AutoHide = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
                 new SRow("Dock", "\uE740", "Janelas param acima do Dock", "Ligado, apps maximizados não ficam embaixo do Dock", null, () => Ui.Toggle(Config.S.ReserveDockSpace, v => { Config.S.ReserveDockSpace = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
                 new SRow("Dock", "\uE7C4", "Apps abertos", "Mostra apps não fixados", null, () => Ui.Toggle(Config.S.ShowRunning, v => { Config.S.ShowRunning = v; Config.Save(); if (d != null) d.Rebuild(); Render(); })),
                 new SRow("Dock", "\uE7FC", "Jogos no Dock", "Atalho para a biblioteca", null, () => Ui.Toggle(Config.S.GamesInDock, v => { Config.S.GamesInDock = v; Config.Save(); if (d != null) d.Rebuild(); Render(); })),
                 new SRow("Dock", "\uE740", "Tamanho dos ícones", "Pequeno, médio ou grande", null, () => Seg(new[] { new[] { "P", "44" }, new[] { "M", "52" }, new[] { "G", "62" } }, Config.S.IconSize.ToString(), v => { Config.S.IconSize = int.Parse(v); Config.Save(); if (d != null) d.Configure(); })),
                 new SRow("Dock", "\uE91B", "Indicador de app aberto", "Embaixo do ícone", null, () => Seg(new[] { new[] { "Ponto", "dot" }, new[] { "Traço", "bar" }, new[] { "Nenhum", "none" } }, Config.S.DockIndicator ?? "dot", v => { Config.S.DockIndicator = v; Config.Save(); if (d != null) d.Configure(); })),
                 new SRow("Dock", "\uE71A", "Cantos", "O estilo decide, ou escolha", null, () => Seg(new[] { new[] { "Estilo", "" }, new[] { "Pílula", "pill" }, new[] { "Suave", "soft" }, new[] { "Retos", "square" } }, Config.S.DockCorners ?? "", v => { Config.S.DockCorners = v; Config.Save(); if (d != null) d.Configure(); })),
-                new SRow("Dock", "\uE7F4", "Monitores", "Onde o Dock aparece", "Todos: um Dock em cada monitor. Principal: só no monitor principal. Segue o mouse: um Dock só, que vai para o monitor onde o mouse encostar na borda de baixo. Em tela cheia, só o Dock daquele monitor some.", () => Seg(new[] { new[] { "Todos", "all" }, new[] { "Principal", "primary" }, new[] { "Segue o mouse", "mouse" } }, DockMonitors.Mode, v => { Config.S.DockMonitors = v; Config.Save(); if (d != null) d.Configure(); })),
+                new SRow("Dock", "\uE7F4", "Monitores", "Onde o Dock aparece", "Todos: um Dock em cada monitor. Principal: só no monitor principal. Segue o mouse: um Dock só, que vai para o monitor onde o mouse encostar na borda do Dock. Em tela cheia, só o Dock daquele monitor some.", () => Seg(new[] { new[] { "Todos", "all" }, new[] { "Principal", "primary" }, new[] { "Segue o mouse", "mouse" } }, DockMonitors.Mode, v => { Config.S.DockMonitors = v; Config.Save(); if (d != null) d.Configure(); })),
+                new SRow("Dock", "\uE90D", "Posição do Dock", "Embaixo ou de lado", "Cada monitor tem o seu lugar. De lado, os widgets viram quadrados do tamanho dos ícones. Se não couber tudo, os ícones encolhem e os últimos widgets da lista ficam de fora só naquele monitor. O clique direito no Dock também muda a posição.", () => PlacePicker()),
 
                 new SRow("Ilha e busca", "\uE8A1", "Ilha no topo", "Mídia, agentes, cópias e avisos", null, () => Ui.Toggle(Config.S.Island, v => { Config.S.Island = v; Config.Save(); if (Island.Instance != null) Island.Instance.ApplyConfig(); })),
                 new SRow("Ilha e busca", "\uE721", "Tecla Win abre a Busca", "No lugar do Iniciar", "Ctrl+Esc continua abrindo o Iniciar original. Win+Shift+A pergunta ao Claude sobre a janela em foco.", () => Ui.Toggle(Config.S.WinKeySearch, v => { Config.S.WinKeySearch = v; WinKey.Enabled = v; Config.Save(); })),
@@ -360,7 +361,7 @@ namespace Prisma
                 new SRow("IA", "\uE99A", "Agentes na Ilha", "Claude Code, Codex, Gemini e outros", "Instala hooks no Claude Code e o notify do Codex para mostrar tarefas, permissões e conclusões. Gemini CLI, Copilot CLI, Qwen Code, OpenCode, Cursor Agent e Aider aparecem quando estão rodando. Os arquivos originais ficam com backup (.prisma-backup).", () => Ui.Toggle(Config.S.AgentHooks, v => { Config.S.AgentHooks = v; Config.Save(); Agents.Integrate(v); })),
                 new SRow("IA", "\uE756", "Aviso de comandos longos", "Build e testes avisam ao terminar", "Comandos do PowerShell com mais de 10 s avisam na Ilha, com o tempo e o código de saída. Adiciona uma linha ao seu perfil do PowerShell; desligar remove a linha.", () => Ui.Toggle(Config.S.CommandNotify, v => { Config.S.CommandNotify = v; Config.Save(); ShellHooks.Install(v); })),
                 new SRow("IA", "\uE8BD", "Velocidade do Claude", "Quando o Claude responde na busca", "Rápida usa o Haiku: responde em poucos segundos. Completa usa o modelo padrão do seu Claude Code.", () => Seg(new[] { new[] { "Rápida", "haiku" }, new[] { "Completa", "" } }, Config.S.AskModel ?? "", v => { Config.S.AskModel = v; Config.Save(); })),
-                new SRow("IA", "\uE8F2", "Assistente", AssistantSub(), "Com a CLI instalada, a resposta aparece dentro da busca e da Home. Sem ela, a pergunta abre no navegador. Esmaecidos ainda não estão instalados; instale pelo Prisma Hub.", () => AssistantPicker()),
+                new SRow("IA", "\uE8F2", "Assistente", AssistantSub(), "Com a CLI instalada, a resposta aparece dentro da busca e da Home. Claude (app) e ChatGPT (app) abrem o app de desktop com a pergunta escrita: é só apertar Enter lá. Sem nenhum dos dois, a pergunta abre no navegador. Esmaecidos ainda não estão instalados; instale pelo Prisma Hub.", () => AssistantPicker()),
                 new SRow("IA", "\uE950", "Modelo do Ollama", "Quando o assistente é o Ollama", "Qualquer modelo baixado com ollama pull, como llama3.2, qwen2.5 ou gemma3.", () => Field(Config.S.OllamaModel ?? "llama3.2", "llama3.2", v => { v = v.Trim(); if (v.Length > 0) { Config.S.OllamaModel = v; Config.Save(); } })),
 
                 new SRow("Área de trabalho", "\uE80F", "Tela Hoje", "Ao chegar na área de trabalho", null, () => Ui.Toggle(Config.S.Greeting, v => { Config.S.Greeting = v; Config.Save(); })),
@@ -459,6 +460,30 @@ namespace Prisma
             return g;
         }
 
+        // uma linha por monitor: embaixo, esquerda, direita ou sem Dock
+        FrameworkElement PlacePicker()
+        {
+            var col = new StackPanel();
+            var mons = DockMonitors.All();
+            bool only = DockMonitors.Mode == "primary";
+            int n = 1;
+            foreach (var mon in mons.OrderByDescending(x => x.Primary))
+            {
+                var m = mon;
+                string label = DockMonitors.Label(m, n++);
+                if (only && !m.Primary) continue;
+                var opts = new List<string[]> { new[] { "Embaixo", "bottom" }, new[] { "Esquerda", "left" }, new[] { "Direita", "right" } };
+                if (!only && mons.Count > 1) opts.Add(new[] { "Sem Dock", "off" });
+                string cur = only ? DockMonitors.Edge(m) : DockMonitors.Place(m);
+                var seg = Seg(opts.ToArray(), cur, v => { DockMonitors.SetPlace(m, v); if (DockWindow.Instance != null) DockWindow.Instance.Configure(); });
+                seg.HorizontalAlignment = HorizontalAlignment.Right;
+                if (mons.Count > 1) col.Children.Add(Ui.M(Ui.Text(label, 12, Theme.SubBrush, FontWeights.Medium), 4, col.Children.Count > 0 ? 10 : 0, 0, 5));
+                col.Children.Add(seg);
+            }
+            col.Children.Add(new Border { Height = 14 });
+            return col;
+        }
+
         FrameworkElement AccentPicker()
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
@@ -483,6 +508,8 @@ namespace Prisma
         static string AssistantSub()
         {
             var a = Assistants.Current;
+            if (a.App != null && !Assistants.ToApp)
+                return AiApps.Installed(AiApps.Get(a.App)) ? "Esta versão do app não recebe perguntas, abre no navegador" : a.Name + " não instalado, abre no navegador";
             if (a.Tool == null && a.Id != "ollama") return a.Note;
             return Assistants.CanInline(a) ? a.Note : a.Name + " não instalado, abre no navegador";
         }
@@ -496,7 +523,7 @@ namespace Prisma
             {
                 string id = a.Id;
                 bool on = cur == id;
-                bool ready = a.Web != null && a.Tool == null ? true : Assistants.CanInline(a);
+                bool ready = a.App != null ? AiApps.Installed(AiApps.Get(a.App)) : a.Web != null && a.Tool == null ? true : Assistants.CanInline(a);
                 var label = Ui.Text(a.Name, 12, on ? Theme.TextBrush : Theme.SubBrush, FontWeights.SemiBold);
                 var b = Ui.Button(Ui.M(label, 10, 4, 10, 5), 9, on ? Theme.AccentBrush : Theme.B(0xFFFFFF, 14), on ? Theme.AccentBrush : Theme.B(0xFFFFFF, 30),
                     delegate { Config.S.Assistant = id; Config.Save(); Render(); });

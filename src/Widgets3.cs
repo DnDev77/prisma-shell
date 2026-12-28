@@ -187,6 +187,8 @@ namespace Prisma
         }
 
         public override void Tick() { Weather.Refresh(false); }
+        protected override string MiniGlyph { get { return glyph.Text; } }
+        protected override string MiniText { get { return temp.Text; } }
 
         void Draw()
         {
@@ -266,6 +268,8 @@ namespace Prisma
             lastRx = rx; lastTx = tx; lastAt = now;
         }
 
+        protected override string MiniText { get { return down.Text.Replace("/s", ""); } }
+
         static string Speed(double bps)
         {
             var br = new CultureInfo("pt-BR");
@@ -296,6 +300,9 @@ namespace Prisma
 
         public override void Tick() { if (++n % 30 == 0) Draw(); }
 
+        string main = "";
+        protected override string MiniText { get { return main; } }
+
         void Draw()
         {
             col.Children.Clear();
@@ -303,6 +310,7 @@ namespace Prisma
             foreach (var d in Drives().Take(2))
             {
                 double used = 1 - (double)d.TotalFreeSpace / d.TotalSize;
+                if (first) main = Math.Round(used * 100) + "%";
                 var t = Ui.Text(d.Name.TrimEnd('\\') + " " + Math.Round(used * 100) + "%", H * 0.18, first ? Theme.TextBrush : Theme.SubBrush, FontWeights.SemiBold);
                 if (!first) t.Margin = new Thickness(0, 3, 0, 0);
                 col.Children.Add(t);
@@ -364,6 +372,8 @@ namespace Prisma
         static bool Read(out PowerStatus s) { return GetSystemPowerStatus(out s) && s.Flag != 128 && s.Flag != 255 && s.Percent <= 100; }
 
         public override bool Wanted { get { PowerStatus s; return Read(out s); } }
+        protected override string MiniGlyph { get { return glyph.Text; } }
+        protected override string MiniText { get { return pct.Text; } }
 
         public override void Tick()
         {
@@ -403,6 +413,15 @@ namespace Prisma
             Child = grid;
             MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; ShowPopup(Details(), 340, 404); };
             Tick();
+        }
+
+        protected override string MiniText
+        {
+            get
+            {
+                var c = Clocks();
+                return c.Count == 0 ? "" : TimeZoneInfo.ConvertTime(DateTime.UtcNow, TimeZoneInfo.Utc, c[0].Value).ToString("H:mm", Br);
+            }
         }
 
         public static List<KeyValuePair<string, TimeZoneInfo>> Clocks()
@@ -502,6 +521,8 @@ namespace Prisma
             MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; ShowPopup(Details(), 300, 190); };
             Tick();
         }
+
+        protected override string MiniText { get { string b, u; Parts(out b, out u); return b == "--" ? "" : u == "chegou" ? u : b + " " + u; } }
 
         public static bool Target(out DateTime when)
         {
@@ -677,6 +698,7 @@ namespace Prisma
         }
 
         public override void Tick() { GitStatus.Refresh(false); }
+        protected override string MiniText { get { return GitStatus.Repo != null && GitStatus.Files.Count > 0 ? GitStatus.Files.Count.ToString() : ""; } }
 
         void Draw()
         {

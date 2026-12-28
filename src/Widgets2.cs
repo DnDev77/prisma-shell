@@ -38,11 +38,13 @@ namespace Prisma
             col.Margin = new Thickness(h * 0.95, 0, h * 0.16, 0);
             g.Children.Add(col);
             Child = g;
-            MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; var c = List(); ShowPopup(c, 360, Math.Min(560, 250 + Rows() * 52)); };
+            MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; var c = List(); ShowPopup(c, 360, Math.Min(640, 250 + Rows() * 52)); };
             Tick();
         }
 
-        static int Rows() { return Math.Max(1, Agents.Pending.Count + Agents.Sessions.Count + AiTools.OthersRunning.Count()) + (AiTools.InstalledTools.Count() > 2 ? 1 : 0); }
+        protected override string MiniText { get { return Agents.Pending.Count > 0 ? Agents.Pending.Count + "!" : Agents.Running > 0 ? Agents.Running.ToString() : ""; } }
+
+        static int Rows() { return Math.Max(1, Agents.Pending.Count + Agents.Sessions.Count + AiTools.OthersRunning.Count() + AiApps.Open.Count()) + (AiTools.InstalledTools.Count() + AiApps.InstalledApps.Count() > 2 ? 1 : 0); }
 
         public override void Tick()
         {
@@ -52,6 +54,7 @@ namespace Prisma
             if (Agents.Pending.Count > 0) { t = Agents.Pending.Count == 1 ? "1 pedido" : Agents.Pending.Count + " pedidos"; d = "toque para responder"; }
             else if (s != null) { t = (s.Source == "codex" ? "Codex" : "Claude") + (s.Project != null ? " · " + s.Project : ""); d = s.State == "working" ? "trabalhando…" : "aguardando você"; spin = s.State == "working"; }
             else if (Agents.Running > 0) { int n = Agents.Running; t = n == 1 ? "1 agente" : n + " agentes"; d = "rodando, sem tarefa"; }
+            else if (AiApps.Open.Any()) { var open = AiApps.Open.Select(x => x.Name).ToArray(); t = string.Join(" e ", open); d = open.Length == 1 ? "app aberto" : "apps abertos"; }
             else { t = "Nenhum agente"; d = "Claude, Codex, Gemini"; }
             string key = t + "|" + d + "|" + spin;
             if (key == lastKey) return;
@@ -113,6 +116,12 @@ namespace Prisma
                 var row = Ui.Col(Ui.Text(tool.Name, 12.5, Theme.TextBrush, FontWeights.SemiBold), Ui.Text(tool.Running == 1 ? "rodando no terminal" : tool.Running + " rodando no terminal", 11, Theme.SubBrush, FontWeights.Normal));
                 root.Children.Add(Ui.Button(Ui.M(row, 10, 7, 10, 7), 10, Brushes.Transparent, Theme.B(0xFFFFFF, 20), delegate { GlassPopup.CloseAll(); Agents.FocusTool(tool); }));
             }
+            foreach (var open in AiApps.Open.ToList())
+            {
+                var app = open;
+                var row = Ui.Col(Ui.Text(app.Name, 12.5, Theme.TextBrush, FontWeights.SemiBold), Ui.Text("app de desktop aberto", 11, Theme.SubBrush, FontWeights.Normal));
+                root.Children.Add(Ui.Button(Ui.M(row, 10, 7, 10, 7), 10, Brushes.Transparent, Theme.B(0xFFFFFF, 20), delegate { GlassPopup.CloseAll(); AiApps.Show(app); }));
+            }
             if (Agents.Pending.Count == 0 && Agents.Sessions.Count == 0)
             {
                 var t = Ui.Text(Agents.Running > 0 ? "Agente rodando, aguardando uma tarefa." : "Nenhuma sessão ativa. Comece uma nova:", 12.5, Theme.SubBrush, FontWeights.Normal);
@@ -158,6 +167,11 @@ namespace Prisma
             {
                 string oid = other.Id;
                 starts.Children.Add(Ui.M(Ui.Button(Ui.M(Ui.Text(other.Name, 12, Theme.TextBrush, FontWeights.Medium), 12, 6, 12, 7), 14, Theme.B(0xFFFFFF, 24), Theme.B(0xFFFFFF, 48), delegate { GlassPopup.CloseAll(); Agents.NewSession(oid, null); }), 0, 0, 6, 6));
+            }
+            foreach (var installed in AiApps.InstalledApps)
+            {
+                var app = installed;
+                starts.Children.Add(Ui.M(Ui.Button(Ui.M(Ui.Text(app.Name + " (app)", 12, Theme.TextBrush, FontWeights.Medium), 12, 6, 12, 7), 14, Theme.B(0xFFFFFF, 24), Theme.B(0xFFFFFF, 48), delegate { GlassPopup.CloseAll(); AiApps.Show(app); }), 0, 0, 6, 6));
             }
             root.Children.Add(starts);
             return root;
@@ -395,6 +409,8 @@ namespace Prisma
             Tick();
         }
 
+        protected override string MiniText { get { return time.Text; } }
+
         public static void Toggle()
         {
             if (Running) { Left = EndsAt - DateTime.Now; Running = false; }
@@ -515,11 +531,8 @@ namespace Prisma
             GlassPopup.CloseAll();
             if (inst == null) inst = new NotesWindow();
             double s = App.Scale;
-            var a = anchor.PointToScreen(new Point(anchor.ActualWidth / 2, 0));
-            RECT work;
-            RECT mon = Native.PrimaryMonitor(out work);
-            double left = Math.Max(mon.Left / s + 8, Math.Min(mon.Right / s - PW - 8, a.X / s - PW / 2));
-            double top = a.Y / s - PH - 16;
+            double left, top;
+            GlassPopup.Place(anchor, PW, PH, out left, out top);
             inst.Left = left - M; inst.Top = top - M;
             var snap = Glass.Snapshot((int)(left * s), (int)(top * s), (int)(PW * s), (int)(PH * s));
             inst.back.Background = snap != null ? (Brush)new ImageBrush(snap) { Stretch = Stretch.Fill } : Theme.B(0x16141D, 255);

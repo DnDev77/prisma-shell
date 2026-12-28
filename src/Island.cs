@@ -1016,21 +1016,7 @@ namespace Prisma
             foreach (var other in AiTools.OthersRunning.ToList())
             {
                 var tool = other;
-                var g = new Grid { Height = 40, Margin = new Thickness(8, 0, 8, 0) };
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
-                g.ColumnDefinitions.Add(new ColumnDefinition());
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var ic = Ui.Glyph(tool.Glyph, 14, Theme.TextBrush);
-                ic.HorizontalAlignment = HorizontalAlignment.Left; ic.VerticalAlignment = VerticalAlignment.Center;
-                g.Children.Add(ic);
-                var col = Ui.VCenter(Ui.Col(Ui.Text(tool.Name, 12, Theme.TextBrush, FontWeights.SemiBold), Ui.M(Ui.Text("No terminal", 11, Theme.SubBrush, FontWeights.Normal), 0, 1, 0, 0)));
-                col.Margin = new Thickness(0, 0, 10, 0);
-                Grid.SetColumn(col, 1);
-                g.Children.Add(col);
-                var chip = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Center, Background = Theme.B(0xFFFFFF, 20), Child = Ui.Text(tool.Running == 1 ? "rodando" : tool.Running + " rodando", 10.5, Theme.SubBrush, FontWeights.SemiBold) };
-                Grid.SetColumn(chip, 2);
-                g.Children.Add(chip);
-                aiList.Children.Add(Ui.Button(g, 10, Brushes.Transparent, Theme.B(0xFFFFFF, 18), delegate { Collapse(); Agents.FocusTool(tool); }));
+                aiList.Children.Add(AiRow(tool.Glyph, tool.Name, "No terminal", tool.Running == 1 ? "rodando" : tool.Running + " rodando", delegate { Collapse(); Agents.FocusTool(tool); }));
             }
 
             if (aiList.Children.Count == 0)
@@ -1049,6 +1035,32 @@ namespace Prisma
                     aiList.Children.Add(on);
                 }
             }
+
+            // apps de desktop abertos (Claude, ChatGPT): clique traz a janela
+            foreach (var open in AiApps.Open.ToList())
+            {
+                var app = open;
+                aiList.Children.Add(AiRow(app.Glyph, app.Name, "App de desktop", AiApps.Window(app) != null ? "aberto" : "em segundo plano", delegate { Collapse(); AiApps.Show(app); }));
+            }
+        }
+
+        static Border AiRow(string glyph, string name, string sub, string state, Action click)
+        {
+            var g = new Grid { Height = 40, Margin = new Thickness(8, 0, 8, 0) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var ic = Ui.Glyph(glyph, 14, Theme.TextBrush);
+            ic.HorizontalAlignment = HorizontalAlignment.Left; ic.VerticalAlignment = VerticalAlignment.Center;
+            g.Children.Add(ic);
+            var col = Ui.VCenter(Ui.Col(Ui.Text(name, 12, Theme.TextBrush, FontWeights.SemiBold), Ui.M(Ui.Text(sub, 11, Theme.SubBrush, FontWeights.Normal), 0, 1, 0, 0)));
+            col.Margin = new Thickness(0, 0, 10, 0);
+            Grid.SetColumn(col, 1);
+            g.Children.Add(col);
+            var chip = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Center, Background = Theme.B(0xFFFFFF, 20), Child = Ui.Text(state, 10.5, Theme.SubBrush, FontWeights.SemiBold) };
+            Grid.SetColumn(chip, 2);
+            g.Children.Add(chip);
+            return Ui.Button(g, 10, Brushes.Transparent, Theme.B(0xFFFFFF, 18), click);
         }
 
         void SetMode(Mode m)
