@@ -114,7 +114,7 @@ namespace Prisma
         static readonly Guid IID_SessionManager2 = typeof(IAudioSessionManager2).GUID;
         const int eRender = 0, eMultimedia = 1, CLSCTX_ALL = 0x17;
 
-        static IMMDevice Device()
+        internal static IMMDevice Device()
         {
             var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
             IMMDevice dev;

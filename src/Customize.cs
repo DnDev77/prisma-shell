@@ -335,7 +335,7 @@ namespace Prisma
             var d = DockWindow.Instance;
             return new List<SRow>
             {
-                new SRow("Aparência", "\uE790", "Cor de destaque", "Uma cor só, em todo o shell", "Aplica na hora: o shell reinicia em um segundo e os papéis de parede do Prisma são refeitos na nova cor. Aceita qualquer cor em hexadecimal, como FF6A3D.", () => AccentPicker()),
+                new SRow("Aparência", "\uE790", "Cor de destaque", "Em todo o shell", "Aplica na hora: o shell reinicia em um segundo e os papéis de parede do Prisma são refeitos na nova cor. O círculo colorido abre a roda de cores; quem tem o código pode escrever em hexadecimal, como FF6A3D.", () => AccentPicker()),
                 new SRow("Dock", "\uE8A3", "Ampliação", "Ícones crescem sob o cursor", null, () => Ui.Toggle(Config.S.Magnify, v => { Config.S.Magnify = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
                 new SRow("Dock", "\uE73F", "Ocultar automaticamente", "Fica escondido e aparece ao encostar o mouse na borda", null, () => Ui.Toggle(Config.S.AutoHide, v => { Config.S.AutoHide = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
                 new SRow("Dock", "\uE740", "Janelas param acima do Dock", "Ligado, apps maximizados não ficam embaixo do Dock", null, () => Ui.Toggle(Config.S.ReserveDockSpace, v => { Config.S.ReserveDockSpace = v; Config.Save(); if (d != null) d.Configure(); Render(); })),
@@ -367,6 +367,7 @@ namespace Prisma
                 new SRow("Área de trabalho", "\uE80F", "Tela Hoje", "Ao chegar na área de trabalho", null, () => Ui.Toggle(Config.S.Greeting, v => { Config.S.Greeting = v; Config.Save(); })),
                 new SRow("Área de trabalho", "\uEA8F", "Notificações do Prisma", "Avisos em vidro, no lugar dos do Windows", null, () => Ui.Toggle(Config.S.PrismaNotify, v => { Config.S.PrismaNotify = v; Config.Save(); Notify.Apply(); })),
                 new SRow("Área de trabalho", "\uE767", "Sons da interface", "Discretos, mudos no Modo Jogo", null, () => Ui.Toggle(Config.S.UiSounds, v => { Config.S.UiSounds = v; Config.Save(); if (v) Sounds.Play("notice"); })),
+                new SRow("Área de trabalho", "\uE714", "Som nas gravações", "Grava o que sai nas caixas de som junto com a tela", "Os botões de capturar e gravar ficam na aba Bandeja da Ilha e na busca. O microfone não é gravado. As fotos vão para Imagens\\Prisma e os vídeos para Vídeos\\Prisma.", () => Ui.Toggle(Config.S.RecordSound, v => { Config.S.RecordSound = v; Config.Save(); })),
                 new SRow("Área de trabalho", "\uE9D9", "Painel de jogo", "GPU, CPU e memória durante o jogo", "Aparece no topo em jogos em tela cheia sem borda. Em tela cheia exclusiva o Windows não deixa nada por cima.", () => Ui.Toggle(Config.S.GameHud, v => { Config.S.GameHud = v; Config.Save(); })),
 
                 new SRow("Ilha", "\uE771", "Estilo da Ilha", "Muda na hora, sem reiniciar", "Clássica é o notch preto colado no topo. Pílula e Vidro flutuam um pouco abaixo da borda. Neon ganha um halo na cor de destaque, Mínima vira um traço fino quando está parada e Cor tinge a Ilha com o destaque.", () => IslandLook.Picker()),
@@ -497,6 +498,13 @@ namespace Prisma
                 dot.MouseLeftButtonUp += delegate { ApplyAccent(hex); };
                 row.Children.Add(dot);
             }
+            // roda de cores: qualquer cor sem precisar saber o codigo
+            var rainbow = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            for (int i = 0; i <= 6; i++) rainbow.GradientStops.Add(new GradientStop(Theme.C(ColorWheel.FromHsv(i * 60 % 360, 0.85, 1)), i / 6.0));
+            bool own = !Theme.AccentPresets.Any(p => Theme.ParseHex(p[1], Theme.DefaultAccent) == cur);
+            var wheel = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Background = rainbow, BorderBrush = own ? Theme.TextBrush : Theme.B(0xFFFFFF, 60), BorderThickness = new Thickness(own ? 2 : 1), Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand, ToolTip = "Escolher na roda de cores", VerticalAlignment = VerticalAlignment.Center };
+            wheel.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; GlassPopup.Open(wheel, new ColorWheel(cur, rgb => ApplyAccent(Theme.Hex(rgb).TrimStart('#'))), ColorWheel.W, ColorWheel.H); };
+            row.Children.Add(wheel);
             var box = Field(Theme.Hex(cur).TrimStart('#'), "hex", v => ApplyAccent(v));
             box.Width = 82;
             box.Margin = new Thickness(4, 0, 0, 0);

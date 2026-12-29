@@ -21,6 +21,7 @@ namespace Prisma
         public ImageSource Image;
         public Action Run, AltRun;
         public double Score;
+        public AppEntry App; public Project Project; public Game Game; public string File;   // o que o resultado e: define as opcoes do menu
         public bool Stay;        // nao fecha a busca ao executar (resposta da IA aparece aqui)
     }
 
@@ -45,6 +46,7 @@ namespace Prisma
         DispatcherTimer fileTimer;
         string lastQuery = "";
         bool closing;
+        ContextMenu menu;        // opcoes do resultado (SearchMenu), enquanto aberto
 
         // resposta da IA dentro da busca
         readonly StackPanel answerWrap = new StackPanel { Visibility = Visibility.Collapsed };
@@ -253,7 +255,7 @@ namespace Prisma
             fileTimer.Tick += delegate { fileTimer.Stop(); AddFiles(lastQuery); };
 
             PreviewKeyDown += OnKey;
-            Deactivated += delegate { if (IsVisible && !closing) Dismiss(); };
+            Deactivated += delegate { if (IsVisible && !closing && menu == null) Dismiss(); };
             SourceInitialized += delegate
             {
                 var h = new WindowInteropHelper(this).Handle;
@@ -384,6 +386,7 @@ namespace Prisma
         {
             if (closing) return;
             closing = true;
+            if (menu != null) menu.IsOpen = false;
             ask.Cancel();
             var a = Ui.Anim(0, 90, Ui.EaseOut);
             a.Completed += delegate { if (closing) { Hide(); closing = false; } };
@@ -393,7 +396,8 @@ namespace Prisma
         // ------------------------------------------------------------ teclado
         void OnKey(object sender, KeyEventArgs e)
         {
-            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            if (menu != null) return;
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
             if (answering || askImage != null)
             {
                 if (e.Key == Key.Escape) { e.Handled = true; if (box.Text.Length > 0) box.Text = ""; else if (answering && askImage == null) ExitAnswer(); else Dismiss(); return; }
@@ -408,7 +412,10 @@ namespace Prisma
             if (e.Key == Key.Escape) { e.Handled = true; if (box.Text.Length > 0) box.Text = ""; else Dismiss(); }
             else if (e.Key == Key.Down || (e.Key == Key.Tab && !ctrl)) { e.Handled = true; Select(sel + 1); }
             else if (e.Key == Key.Up) { e.Handled = true; Select(sel - 1); }
+            else if (e.Key == Key.Enter && ctrl && shift) { e.Handled = true; RunAdmin(); }
             else if (e.Key == Key.Enter) { e.Handled = true; Execute(sel, ctrl); }
+            // seta para a direita so com o cursor no fim do texto: antes disso ela anda pelo que foi digitado
+            else if (e.Key == Key.Apps || (e.Key == Key.System && e.SystemKey == Key.F10 && shift) || (e.Key == Key.Right && !ctrl && !shift && box.SelectionLength == 0 && box.CaretIndex == box.Text.Length)) { e.Handled = true; OpenMenu(true); }
             else if (ctrl && e.Key >= Key.D1 && e.Key <= Key.D8) { e.Handled = true; Execute(e.Key - Key.D1, false); }
         }
 
@@ -423,6 +430,52 @@ namespace Prisma
             {
                 try { act(); } catch (Exception ex) { Log.Write("search run: " + ex.Message); }
             }
+        }
+
+        // ------------------------------------------------------------ opcoes do resultado
+        void RunAdmin()
+        {
+            var act = sel >= 0 && sel < results.Count ? SearchMenu.Admin(results[sel]) : null;
+            if (act == null) { footText.Text = "Este resultado não roda como administrador"; return; }
+            Dismiss();
+            act();
+        }
+
+        void OpenMenu(bool keyboard)
+        {
+            if (menu != null || sel < 0 || sel >= results.Count) return;
+            var options = SearchMenu.For(results[sel]);
+            if (options.Count == 0) return;
+            var m = SearchMenu.Build(options, Pick);
+            m.PlacementTarget = rows;
+            m.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+            if (keyboard)
+            {
+                // embaixo da linha escolhida, alinhado ao texto; o primeiro item ja vem marcado
+                var row = rows.Children.OfType<Border>().First(b => b.Tag is int && (int)b.Tag == sel);
+                var at = row.TranslatePoint(new Point(34, row.ActualHeight - 16), rows);
+                m.Placement = System.Windows.Controls.Primitives.PlacementMode.RelativePoint;
+                m.HorizontalOffset = at.X;
+                m.VerticalOffset = at.Y;
+                m.Opened += delegate { ((MenuItem)m.Items[0]).Focus(); };
+                m.PreviewKeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Left) { e.Handled = true; m.IsOpen = false; } };
+            }
+            m.Closed += delegate
+            {
+                menu = null;
+                if (closing || !IsVisible) return;
+                if (IsActive) { box.Focus(); Keyboard.Focus(box); }
+                else Dismiss();   // clicou fora: o Deactivated foi ignorado com o menu aberto
+            };
+            menu = m;
+            m.IsOpen = true;
+        }
+
+        void Pick(ResultOption o)
+        {
+            if (o.Done == null) Dismiss();
+            try { o.Run(); if (o.Done != null) footText.Text = o.Done; }
+            catch (Exception ex) { Log.Write("search menu: " + ex.Message); }
         }
 
         // ------------------------------------------------------------ resposta do Claude
@@ -553,7 +606,7 @@ namespace Prisma
                 row.BorderBrush = on ? SelRim : Brushes.Transparent;
             }
             var r = results[sel];
-            footText.Text = "↵ " + (r.Badge == "Calculadora" ? "Copiar" : "Abrir") + (r.AltHint != null ? "      Ctrl+↵ " + r.AltHint : "") + "      ↑↓ Navegar";
+            footText.Text = "↵ " + (r.Badge == "Calculadora" ? "Copiar" : "Abrir") + (r.AltHint != null ? "      Ctrl+↵ " + r.AltHint : "") + (r.Run != null ? "      → Opções" : "") + "      ↑↓ Navegar";
         }
 
         // ------------------------------------------------------------ consulta
@@ -604,7 +657,7 @@ namespace Prisma
                 results.Insert(insertBeforeWeb++, new SearchResult
                 {
                     Title = Path.GetFileName(path), Subtitle = path, Badge = Directory.Exists(path) ? "Pasta" : "Arquivo",
-                    IconParsing = path, Run = delegate { AppIndex.Open(path, null); },
+                    IconParsing = path, File = path, Run = delegate { AppIndex.Open(path, null); },
                     AltRun = delegate { AppIndex.Open("explorer.exe", "/select,\"" + path + "\""); }, AltHint = "Mostrar no Explorador"
                 });
             }
@@ -676,6 +729,7 @@ namespace Prisma
             var b = new Border { Child = g, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Margin = new Thickness(0, 1, 0, 1), Cursor = Cursors.Hand, Tag = index };
             b.MouseEnter += delegate { if (sel != index) Select(index); };
             b.MouseLeftButtonUp += delegate { Execute(index, (Keyboard.Modifiers & ModifierKeys.Control) != 0); };
+            b.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Select(index); OpenMenu(false); };
             return b;
         }
     }
@@ -783,7 +837,7 @@ namespace Prisma
                 var app = a;
                 list.Add(new SearchResult
                 {
-                    Title = a.Name, Subtitle = a.Exe, Badge = "Aplicativo", IconParsing = a.Target, Score = s,
+                    Title = a.Name, Subtitle = a.Exe, Badge = "Aplicativo", IconParsing = a.Target, Score = s, App = app,
                     Run = delegate { AppIndex.Launch(app.Target); },
                     AltRun = app.Exe != null ? (Action)delegate { AppIndex.Open("explorer.exe", "/select,\"" + app.Exe + "\""); } : null,
                     AltHint = app.Exe != null ? "Mostrar no Explorador" : null
@@ -798,7 +852,7 @@ namespace Prisma
                 var proj = p;
                 list.Add(new SearchResult
                 {
-                    Title = p.Name, Subtitle = p.Path, Badge = "Projeto · " + p.Kind, Glyph = KindGlyph(p.Kind), Score = s * 0.97 + Math.Min(150, Config.Launches(p.Path) * 25),
+                    Title = p.Name, Subtitle = p.Path, Badge = "Projeto · " + p.Kind, Glyph = KindGlyph(p.Kind), Project = proj, Score = s * 0.97 + Math.Min(150, Config.Launches(p.Path) * 25),
                     Run = delegate { AppIndex.OpenProject(proj); },
                     AltRun = delegate { AppIndex.Terminal(proj.Path, null); }, AltHint = "Terminal aqui"
                 });
@@ -812,7 +866,7 @@ namespace Prisma
                 var game = gm;
                 list.Add(new SearchResult
                 {
-                    Title = gm.Name, Subtitle = gm.Source + (gm.Dir != null ? " · " + gm.Dir : ""), Badge = "Jogo", IconParsing = gm.Exe, Glyph = gm.Exe == null ? "\uE7FC" : null,
+                    Title = gm.Name, Subtitle = gm.Source + (gm.Dir != null ? " · " + gm.Dir : ""), Badge = "Jogo", IconParsing = gm.Exe, Glyph = gm.Exe == null ? "\uE7FC" : null, Game = game,
                     Score = s * 0.96 + Math.Min(150, Config.Launches(gm.Id) * 25),
                     Run = delegate { Games.Play(game); },
                     AltRun = gm.Dir != null ? (Action)delegate { AppIndex.Open(game.Dir, null); } : null, AltHint = gm.Dir != null ? "Abrir pasta" : null
@@ -878,12 +932,12 @@ namespace Prisma
             foreach (var a in apps)
             {
                 var app = a;
-                list.Add(new SearchResult { Title = a.Name, Badge = "Aplicativo", IconParsing = a.Target, Run = delegate { AppIndex.Launch(app.Target); } });
+                list.Add(new SearchResult { Title = a.Name, Badge = "Aplicativo", IconParsing = a.Target, App = app, Run = delegate { AppIndex.Launch(app.Target); } });
             }
             foreach (var p in AppIndex.Projects.Take(3))
             {
                 var proj = p;
-                list.Add(new SearchResult { Title = p.Name, Subtitle = p.Path, Badge = "Projeto · " + p.Kind, Glyph = KindGlyph(p.Kind), Run = delegate { AppIndex.OpenProject(proj); }, AltRun = delegate { AppIndex.Terminal(proj.Path, null); }, AltHint = "Terminal aqui" });
+                list.Add(new SearchResult { Title = p.Name, Subtitle = p.Path, Badge = "Projeto · " + p.Kind, Glyph = KindGlyph(p.Kind), Project = proj, Run = delegate { AppIndex.OpenProject(proj); }, AltRun = delegate { AppIndex.Terminal(proj.Path, null); }, AltHint = "Terminal aqui" });
             }
             list.Add(new SearchResult { Title = "Dica: digite uma pergunta e o " + Assistants.Current.Name + " responde aqui", Subtitle = "Win+Shift+A pergunta sobre a tela · > comando · :3000 · kill node · 2^10*3", Badge = "Prisma", Glyph = "\uE82F", Run = null });
             return list;
@@ -905,6 +959,10 @@ namespace Prisma
         {
             return new List<SearchResult>
             {
+                A("Capturar tela", "print screenshot foto captura", "\uE7F4", Capture.Screen),
+                A("Capturar área", "print screenshot recorte foto captura", "\uE7A8", Capture.Area),
+                A(Recorder.Active ? "Parar gravação" : "Gravar tela", "video gravador gravacao screen record", "\uE714", delegate { if (Recorder.Active) Recorder.Stop(); else Capture.RecordScreen(); }),
+                A("Gravar área", "video gravador gravacao recorte", "\uE123", Capture.RecordArea),
                 A("Bloquear", "lock tela", "\uE72E", delegate { Native.LockWorkStation(); }),
                 A("Suspender", "sleep dormir", "\uE708", delegate { Native.SetSuspendState(false, false, false); }),
                 A("Reiniciar", "restart reboot", "\uE777", delegate { Hidden("shutdown.exe", "/r /t 0"); }),

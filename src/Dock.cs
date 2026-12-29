@@ -28,7 +28,8 @@ namespace Prisma
         public Image Icon;
         public Rectangle Dot;   // indicador de app aberto: ponto ou traco (retangulo de cantos redondos)
         public TranslateTransform Lift = new TranslateTransform();
-        public double Size, Goal, X, RestCenter;
+        public double Size, Goal, X, RestCenter;   // X e RestCenter: lugar em repouso, que nao muda com a ampliacao
+        public double Push, Slide;                  // empurrao da ampliacao; sobra do lugar antigo ao reordenar (some sozinha)
         public DockWidget Widget;
         public Rectangle Line;
         public bool Squeezed;   // nao coube neste monitor (widgets do fim da lista saem primeiro)
@@ -195,7 +196,7 @@ namespace Prisma
 
             // area "viva" da pilula: recebe clique direito e soltar arquivos
             tint.IsHitTestVisible = true;
-            tint.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; BackgroundMenu().IsOpen = true; };
+            tint.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; OpenMenu(BackgroundMenu(), Unmap(e.GetPosition(root)).X); };
 
             MouseEnter += delegate { StartAnim(); };
             MouseMove += delegate { StartAnim(); };
@@ -233,7 +234,7 @@ namespace Prisma
             {
                 CheckFullscreen();
                 // janela que acabou de entrar em tela cheia: nao traz o Dock de volta por cima dela
-                if (hiddenForFullscreen || !IsVisible || (fsConfirm != null && fsConfirm.IsEnabled)) return;
+                if (Popups.AnyOpen || hiddenForFullscreen || !IsVisible || (fsConfirm != null && fsConfirm.IsEnabled)) return;
                 Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
                 SyncBackdrop(true);
             };
@@ -330,7 +331,7 @@ namespace Prisma
             Layout();
         }
 
-        static double Magnified(double s) { return Config.S.Magnify ? Math.Round(s * 1.62) : s; }
+        static double Magnified(double s) { return Config.S.Magnify ? Math.Round(s * 1.42) : s; }
 
         void Geometry(double size)
         {
@@ -378,12 +379,8 @@ namespace Prisma
 
         static bool Shown(DockItem it) { return !it.Squeezed && (it.Kind != ItemKind.Widget || it.Widget.Wanted); }
 
-        // comprimento livre: sobra uma margem nas pontas e o quanto a ampliacao cresce com o mouse em cima
-        double Room(double s)
-        {
-            double grow = (Magnified(s) - s) * 1.35 * 2.507 * s / (s + Gap);
-            return WinW - Math.Max(48, 16 + grow);
-        }
+        // comprimento livre: sobra uma margem nas pontas (a pilula nao cresce com o mouse em cima)
+        double Room(double s) { return WinW - 48; }
 
         double FitSize(double want, int hide)
         {
@@ -555,6 +552,8 @@ namespace Prisma
                 it.Visual = new Grid();
                 it.Visual.Children.Add(w);
                 it.Size = S;
+                var wi = it;
+                it.Visual.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; HideLabel(); OpenMenu(WidgetMenu(wi.Widget), Center(wi)); };
                 if (Side)
                 {
                     // Dock em pe: o widget vira um quadrado do tamanho do icone; o nome aparece ao lado
@@ -604,10 +603,12 @@ namespace Prisma
             if (look.IconShadow) it.Icon.Effect = iconShadow;
             var self = it;
             it.Visual.MouseEnter += delegate { ShowLabel(self); };
-            it.Visual.MouseLeave += delegate { HideLabel(); it.Icon.Opacity = 1; };
-            it.Visual.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { self.Icon.Opacity = 0.72; e.Handled = true; };
-            it.Visual.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { self.Icon.Opacity = 1; e.Handled = true; Click(self); };
-            it.Visual.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; HideLabel(); ItemMenu(self).IsOpen = true; };
+            it.Visual.MouseLeave += delegate { HideLabel(); };
+            it.Visual.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Press(self, e); };
+            it.Visual.MouseMove += delegate(object s, MouseEventArgs e) { PressMove(self, e); };
+            it.Visual.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Release(self, e); };
+            it.Visual.LostMouseCapture += delegate { EndPress(self); };
+            it.Visual.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; HideLabel(); OpenMenu(ItemMenu(self), Center(self)); };
             return it;
         }
 
@@ -747,7 +748,7 @@ namespace Prisma
             return false;
         }
 
-        public void OnWindowsChanged() { SyncRunning(true); Refit(); foreach (var d in extras) d.OnWindowsChanged(); }
+        public void OnWindowsChanged() { if (dragItem == null) { SyncRunning(true); Refit(); } foreach (var d in extras) d.OnWindowsChanged(); }
 
         // ------------------------------------------------------------ layout + ampliacao
         void Layout()
@@ -762,11 +763,13 @@ namespace Prisma
                 if (el.Visibility != vis) el.Visibility = vis;
                 if (vis != Visibility.Visible) continue;
                 it.X = x;
-                x += ItemWidth(it) + Gap;
+                double iw = ItemWidth(it);
+                it.RestCenter = x + iw / 2;
+                x += iw + Gap;
             }
             double content = x - Gap;
             pillW = content + PadX * 2;
-            if (!animating) FitBand();
+            FitBand();
             pillX = Math.Round((WinW - pillW) / 2);
             pillY = WinH - BottomMargin - PillH;
             double radius = Math.Round(PillH * DockLook.RadiusFor(look, Config.S.DockCorners));
@@ -786,7 +789,7 @@ namespace Prisma
             return new Point(double.IsNaN(x) ? 0 : x, double.IsNaN(y) ? 0 : y);
         }
 
-        // geometrias reaproveitadas: na ampliacao a pilula muda de largura a cada quadro, sem alocar recortes novos
+        // geometrias reaproveitadas quando a pilula muda de largura (app abriu, fechou)
         RectangleGeometry glassClip, holeClip, outerClip;
         Border[] pillLayers;
 
@@ -828,9 +831,13 @@ namespace Prisma
             foreach (var it in list)
             {
                 if (!Shown(it)) continue;
-                double at = pillX + PadX + it.X;
+                double at = pillX + PadX + it.X + it.Slide;
                 if (it.IconLike)
                 {
+                    double mid = it == dragItem ? dragAt : at + S / 2 + it.Push;
+                    at = mid - it.Size / 2;
+                    int z = it == dragItem ? 999 : (int)Math.Round(it.Size - S);   // o maior fica na frente dos vizinhos
+                    if (Panel.GetZIndex(it.Visual) != z) Panel.SetZIndex(it.Visual, z);
                     Put(it.Visual, Map(at, pillY + PillH - PadY - it.Size, it.Size, it.Size), true);
                     var dot = Map(at + it.Size / 2, pillY + PillH - Math.Min(3.25, PadY * 0.5), 0, 0);
                     Canvas.SetLeft(it.Dot, dot.X - it.Dot.Width / 2);
@@ -841,10 +848,10 @@ namespace Prisma
             }
         }
 
-        // largura da faixa: pilula em repouso + o quanto a ampliacao pode crescer + folga para sombra e rotulo
+        // largura da faixa: pilula + folga para sombra, rotulo e o icone ampliado da ponta
         void FitBand()
         {
-            double want = Math.Min(WinW, Math.Ceiling(RestWidth(S) + (MaxS - S) * 4 + 300));
+            double want = Math.Min(WinW, Math.Ceiling(RestWidth(S) + (MaxS - S) * 2 + 300));
             double x = Math.Round((WinW - want) / 2);
             if (Math.Abs(want - bandW) < 1 && Math.Abs(x - bandX) < 1) return;
             bandW = want; bandX = x;
@@ -856,12 +863,16 @@ namespace Prisma
         {
             if (it.Kind == ItemKind.Widget) return it.Widget.Width;
             if (it.Kind == ItemKind.Separator) return 1;
-            return it.Size;
+            return S;
         }
 
-        void StartAnim()
+        double Center(DockItem it) { return pillX + PadX + it.RestCenter; }
+
+        void StartAnim() { if (Config.S.Magnify) Animate(); }
+
+        void Animate()
         {
-            if (animating || !Config.S.Magnify) return;
+            if (animating) return;
             animating = true;
             lastFrame = DateTime.UtcNow;
             CompositionTarget.Rendering += OnFrame;
@@ -879,39 +890,11 @@ namespace Prisma
             bool still = p.X == lastCursor.X && p.Y == lastCursor.Y;
             lastCursor = p;
             double mx = Along(p), my = Across(p) - SlideV;
-            // centros em repouso (todos com tamanho S)
-            double x = 0;
-            foreach (var it in list)
-            {
-                if (!Shown(it)) continue;
-                double w = it.IconLike ? S : ItemWidth(it);
-                it.RestCenter = x + w / 2;
-                x += w + Gap;
-            }
-            double restW = x - Gap + PadX * 2;
-            double restX = (WinW - restW) / 2 + PadX;
             hovering = mx >= pillX - 6 && mx <= pillX + pillW + 6 && my >= pillY - (MaxS - S) - 8 && my <= WinH;
-            double sigma = S * 1.35;
-            bool settled = true, moved = false;
             double k = 1 - Math.Exp(-dt * 22);
-            foreach (var it in list)
-            {
-                if (!it.IconLike) continue;
-                double goal = S;
-                if (hovering && !GlassPopup.IsOpen)
-                {
-                    double d = mx - (restX + it.RestCenter);
-                    goal = S + (MaxS - S) * Math.Exp(-(d * d) / (2 * sigma * sigma));
-                }
-                it.Goal = goal;
-                double before = it.Size;
-                it.Size += (goal - it.Size) * k;
-                if (Math.Abs(goal - it.Size) > 0.15) settled = false;
-                else it.Size = goal;
-                if (it.Size != before) moved = true;
-            }
-            // nada mudou neste quadro: nao refaz o layout (a janela transparente seria redesenhada inteira)
-            if (moved) Layout();
+            bool settled, moved = Magnify(mx, hovering && Config.S.Magnify && !Popups.AnyOpen && dragItem == null, k, out settled);
+            // nada mudou neste quadro: nao redesenha (a janela transparente seria refeita inteira)
+            if (moved) PlaceItems();
             if (moved && label.Opacity > 0 && labelFor != null) PlaceLabel(labelFor);
             // parado: sai do laco de quadros, inclusive com o cursor em cima do Dock. Volta no MouseMove
             // (ou pelo AutoHideTick, se o cursor andar sem a janela perceber)
@@ -922,10 +905,127 @@ namespace Prisma
             }
         }
 
+        double hotAt, hotAmount;   // ultimo ponto do cursor e o quanto a ampliacao ja entrou (0 a 1)
+
+        // Ampliacao com a pilula parada: o icone sob o cursor cresce para fora e os vizinhos abrem espaco usando so as
+        // folgas entre eles. O empurrao some antes das pontas, entao nem a barra nem os widgets saem do lugar.
+        bool Magnify(double at, bool on, double k, out bool settled)
+        {
+            bool moved = false;
+            settled = true;
+            if (on) hotAt = at;
+            double want = on ? 1 : 0, was = hotAmount;
+            hotAmount += (want - hotAmount) * k;
+            if (Math.Abs(want - hotAmount) > 0.004) settled = false; else hotAmount = want;
+            double sigma = S * 0.85, step = S + Gap, room = (MaxS - S) * 0.36;
+            foreach (var it in list)
+            {
+                if (it.Slide != 0)
+                {
+                    it.Slide *= 1 - k;
+                    if (Math.Abs(it.Slide) < 0.3) it.Slide = 0; else settled = false;
+                    moved = true;
+                }
+                if (!it.IconLike) continue;
+                double d = Center(it) - hotAt;
+                it.Goal = on ? S + (MaxS - S) * Math.Exp(-(d * d) / (2 * sigma * sigma)) : S;
+                double size = it.Size + (it.Goal - it.Size) * k;
+                if (Math.Abs(it.Goal - size) > 0.15) settled = false; else size = it.Goal;
+                double t = Math.Abs(d) / step, push = hotAmount * room * Math.Sign(d) * t * Math.Exp(1 - t);
+                if (size != it.Size || Math.Abs(push - it.Push) > 0.02) moved = true;
+                it.Size = size; it.Push = push;
+            }
+            return moved || was != hotAmount;
+        }
+
+        // ------------------------------------------------------------ reordenar arrastando
+        DockItem pressItem, dragItem;
+        Point pressAt;
+        double dragAt;
+
+        static bool Movable(DockItem it) { return it.Kind == ItemKind.App || it.Kind == ItemKind.Folder; }
+
+        void Press(DockItem it, MouseButtonEventArgs e)
+        {
+            pressItem = it;
+            pressAt = Unmap(e.GetPosition(root));
+            it.Icon.Opacity = 0.72;
+            it.Visual.CaptureMouse();
+        }
+
+        void PressMove(DockItem it, MouseEventArgs e)
+        {
+            if (pressItem != it || e.LeftButton != MouseButtonState.Pressed) return;
+            var p = Unmap(e.GetPosition(root));
+            if (dragItem == null)
+            {
+                if (!Movable(it) || Math.Abs(p.X - pressAt.X) < 7) return;
+                dragItem = it;
+                HideLabel();
+            }
+            DragTo(p.X);
+        }
+
+        void Release(DockItem it, MouseButtonEventArgs e)
+        {
+            if (pressItem != it) return;
+            bool drag = dragItem != null;
+            var p = e.GetPosition(it.Visual);
+            bool over = p.X >= 0 && p.Y >= 0 && p.X <= it.Visual.ActualWidth && p.Y <= it.Visual.ActualHeight;
+            it.Visual.ReleaseMouseCapture();   // LostMouseCapture termina o arrasto
+            if (!drag && over) Click(it);
+        }
+
+        void DragTo(double at)
+        {
+            dragAt = at;
+            var row = list.Where(i => Movable(i) && Shown(i)).ToList();
+            int from = row.IndexOf(dragItem);
+            if (from < 0) return;
+            int to = (int)Math.Round((at - pillX - PadX - row[0].X - S / 2) / (S + Gap));
+            to = Math.Max(0, Math.Min(row.Count - 1, to));
+            if (to != from)
+            {
+                var old = row.ToDictionary(i => i, i => i.X + i.Slide);
+                int pos = list.IndexOf(row[to]);
+                list.Remove(dragItem);
+                list.Insert(pos, dragItem);
+                Layout();
+                foreach (var i in row) if (i != dragItem) i.Slide = old[i] - i.X;   // os outros deslizam ate o lugar novo
+            }
+            PlaceItems();
+            Animate();
+        }
+
+        void EndPress(DockItem it)
+        {
+            it.Icon.Opacity = 1;
+            if (pressItem == it) pressItem = null;
+            if (dragItem != it) return;
+            dragItem = null;
+            if (!list.Contains(it)) return;
+            it.Slide = dragAt - S / 2 - pillX - PadX - it.X;   // solta deslizando ate o lugar
+            // app so aberto que foi parar no meio dos fixados: fixa ali
+            if (it.Pin == null && list.Skip(list.IndexOf(it) + 1).Any(i => i.Pin != null))
+            {
+                it.Pin = new PinItem { Name = it.Name, Target = it.Target ?? it.Exe, Exe = it.Exe, Aumid = it.Aumid };
+                it.GroupKey = null;
+            }
+            var pins = list.Where(i => i.Pin != null).Select(i => i.Pin).ToList();
+            bool changed = !pins.SequenceEqual(Config.S.Pins);
+            if (changed) { Config.S.Pins = pins; Config.Save(); }
+            Animate();
+            var m = main || Instance == null ? this : Instance;
+            if (changed)
+                foreach (var d in m.extras.Concat(new[] { m })) if (d != this) { d.RebuildSelf(); d.Refit(); }
+            OnWindowsChanged();   // o que abriu ou fechou durante o arrasto
+        }
+
         // ------------------------------------------------------------ rotulo (tooltip)
         DockItem labelFor;
         void ShowLabel(DockItem it)
         {
+            if (Popups.AnyOpen || dragItem != null) return;
             labelFor = it;
             string n = it.Name;
             if (it.Kind == ItemKind.App && it.Wins.Count > 1) n += "  ·  " + it.Wins.Count + " janelas";
@@ -940,7 +1040,7 @@ namespace Prisma
         {
             double w = label.DesiredSize.Width, h = label.DesiredSize.Height;
             double la = Side ? h : w, lc = Side ? w : h;
-            double at = pillX + PadX + it.X + it.Size / 2 - la / 2;
+            double at = Center(it) + it.Push - la / 2;
             Put(label, Map(Math.Max(4, Math.Min(WinW - la - 4, at)), pillY + PillH - PadY - it.Size - lc - 12, la, lc), false);
         }
 
@@ -981,6 +1081,33 @@ namespace Prisma
         }
 
         // ------------------------------------------------------------ menus
+        // centralizado no ponto "at" (ao longo da borda), logo acima da pilula: os icones nunca ficam por cima do menu
+        void OpenMenu(ContextMenu m, double at)
+        {
+            var p = Map(at, pillY, 0, 0);
+            Point a = root.PointToScreen(new Point(p.X, p.Y));
+            double x = a.X / scale, y = a.Y / scale;
+            const double shadow = 14, air = 8;
+            Popups.OpenMenu(m, delegate(Size s)
+            {
+                if (edge == "left") return new Point(x + air - shadow, y - s.Height / 2);
+                if (edge == "right") return new Point(x - air + shadow - s.Width, y - s.Height / 2);
+                return new Point(x - s.Width / 2, y - air + shadow - s.Height);
+            });
+            StartAnim();
+        }
+
+        ContextMenu WidgetMenu(DockWidget w)
+        {
+            var m = Menu();
+            w.FillMenu(delegate(string text, Action run) { m.Items.Add(Item(text, delegate { run(); })); });
+            if (m.Items.Count > 0) m.Items.Add(new System.Windows.Controls.Separator());
+            m.Items.Add(Item("Tirar do Dock", delegate { Config.S.Widgets.Remove(w.Id); Config.Touch(); }));
+            m.Items.Add(new System.Windows.Controls.Separator());
+            m.Items.Add(Item("Personalizar Dock…", delegate { CustomizeWindow.Open(); }));
+            return m;
+        }
+
         ContextMenu Menu() { var m = new ContextMenu(); m.FontFamily = Theme.Font; m.Style = (Style)Application.Current.Resources["PrismaMenu"]; return m; }
 
         static MenuItem Item(string text, Action a) { return Item(text, a, false); }
@@ -1100,7 +1227,7 @@ namespace Prisma
             {
                 if (!it.IconLike || it.Visual.Visibility != Visibility.Visible) continue;
                 double left = pillX + PadX + it.X;
-                if (p.X >= left - Gap / 2 && p.X <= left + it.Size + Gap / 2 && p.Y >= pillY - (MaxS - S)) return it;
+                if (p.X >= left - Gap / 2 && p.X <= left + S + Gap / 2 && p.Y >= pillY - (MaxS - S)) return it;
             }
             return null;
         }
@@ -1176,7 +1303,7 @@ namespace Prisma
             if (App.TakeOver) ExplorerTaskbar.Enforce();
             OnTickFullscreen();
             if (tickCount % 3 == 0) UpdateTrash(false);
-            if (tickCount % 2 == 0)
+            if (tickCount % 2 == 0 && dragItem == null)
             {
                 bool layoutNeeded = list.Any(i => i.Kind == ItemKind.Widget && (Shown(i) != (i.Visual.Visibility == Visibility.Visible)));
                 if (layoutNeeded) { Refit(); Layout(); }
@@ -1262,7 +1389,7 @@ namespace Prisma
         {
             CheckFullscreen();
             SyncIsland();
-            if (!hiddenForFullscreen && hwnd != IntPtr.Zero && tickCount % 3 == 0)
+            if (!Popups.AnyOpen && !hiddenForFullscreen && hwnd != IntPtr.Zero && tickCount % 3 == 0)
                 Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // continua por cima (NOSIZE|NOMOVE|NOACTIVATE)
         }
 
@@ -1328,6 +1455,30 @@ namespace Prisma
             }), DispatcherPriority.ContextIdle);
         }
 
+        // lembrete, timer ou alarme: o Dock escondido aparece por alguns segundos para mostrar o widget piscando
+        static DateTime callUntil;
+        public static void CallAttention() { if (!Modes.Quiet) callUntil = DateTime.UtcNow.AddSeconds(8); }
+
+        // o Dock esta na tela (e nao escondido embaixo da borda)? Animacoes continuas so rodam assim
+        public static bool OnScreen(DependencyObject o)
+        {
+            var w = GetWindow(o);
+            var d = w as DockWindow;
+            return w != null && w.IsVisible && (d == null || !d.autoHidden);
+        }
+
+        // o cursor esta em cima de algum Dock?
+        public static bool Hovered(POINT p)
+        {
+            if (Instance == null) return false;
+            foreach (var d in Instance.extras.Concat(new[] { Instance }))
+            {
+                double a = d.Along(p), c = d.Across(p);
+                if (d.IsVisible && DockMonitors.Contains(d.monitor, p) && a >= d.pillX - 6 && a <= d.pillX + d.pillW + 6 && c >= d.pillY - 24) return true;
+            }
+            return false;
+        }
+
         void AutoHideTick()
         {
             POINT p;
@@ -1348,14 +1499,15 @@ namespace Prisma
             bool atEdge = inMon && dist <= 3;
             double px = Along(p);
             bool overSpot = inMon && px >= pillX - 16 && px <= pillX + pillW + 16 && dist <= Math.Max(12, PillH * 0.4) * scale;
-            bool overDock = hovering || GlassPopup.IsOpen;
+            bool calling = DateTime.UtcNow < callUntil;
+            bool overDock = hovering || Popups.AnyOpen || dragItem != null || calling;
             // a barra do Windows (auto-ocultar) tenta subir quando o mouse encosta embaixo
             if (App.TakeOver && inMon && p.Y >= monitor.Bottom - 3) ExplorerTaskbar.Enforce();
             if (autoHidden)
             {
                 showTicks = overSpot ? showTicks + 1 : 0;
                 // borda colada em outro monitor: o mouse passa direto por ela, entao so conta se parar ali
-                if (showTicks >= 2 || (atEdge && !DockMonitors.Shared(monitor, edge, p)))
+                if (showTicks >= 2 || calling || (atEdge && !DockMonitors.Shared(monitor, edge, p)))
                 {
                     autoHidden = false;
                     showTicks = 0; hideTicks = 0;
@@ -1442,15 +1594,8 @@ namespace Prisma
             if (hoverAt >= 0 && d.MaxS > d.S)
             {
                 var icons = d.list.Where(i => i.IconLike).ToList();
-                double x = 0;
-                foreach (var it in d.list.Where(Shown)) { double iw = it.IconLike ? d.S : d.ItemWidth(it); it.RestCenter = x + iw / 2; x += iw + d.Gap; }
-                var target = icons[Math.Min(hoverAt, icons.Count - 1)];
-                double sigma = d.S * 1.35;
-                foreach (var it in icons)
-                {
-                    double dd = target.RestCenter - it.RestCenter;
-                    it.Size = d.S + (d.MaxS - d.S) * Math.Exp(-(dd * dd) / (2 * sigma * sigma));
-                }
+                bool ok;
+                d.Magnify(d.Center(icons[Math.Min(hoverAt, icons.Count - 1)]), true, 1, out ok);
                 d.Layout();
             }
             Config.S.DockStyle = os; Config.S.DockIndicator = oi; Config.S.DockCorners = oc;
@@ -1683,6 +1828,8 @@ namespace Prisma
     public static class GlassPopup
     {
         static Popup current;
+        static FrameworkElement openFor, closedFor;
+        static DateTime closedAt;
         public static bool IsOpen { get { return current != null && current.IsOpen; } }
 
         // Canto (em DIP) de um painel w x h ao lado da ancora, para dentro da tela, no monitor do proprio Dock.
@@ -1704,6 +1851,9 @@ namespace Prisma
 
         public static void Open(FrameworkElement anchor, FrameworkElement content, double w, double h)
         {
+            // clicar de novo no mesmo widget fecha: o painel sumiu ao apertar o botao, e soltar nao pode reabrir
+            if (IsOpen && openFor == anchor) { CloseAll(); return; }
+            if (closedFor == anchor && (DateTime.UtcNow - closedAt).TotalMilliseconds < 600) { closedFor = null; return; }
             CloseAll();
             double scale = App.Scale;
             double left, top;
@@ -1715,7 +1865,7 @@ namespace Prisma
             var p = new Popup
             {
                 AllowsTransparency = true,
-                StaysOpen = false,
+                StaysOpen = true,   // quem fecha e o Popups, que tambem ve cliques em outros programas
                 Placement = PlacementMode.Absolute,
                 HorizontalOffset = left - 24,
                 VerticalOffset = top - 24,
@@ -1732,13 +1882,53 @@ namespace Prisma
                 st.BeginAnimation(ScaleTransform.ScaleXProperty, Ui.Anim(1, 180, Ui.Spring));
                 st.BeginAnimation(ScaleTransform.ScaleYProperty, Ui.Anim(1, 180, Ui.Spring));
             };
-            p.IsOpen = true;
+            p.Closed += delegate { Popups.Forget(shadowHost); if (current == p) Outside(); };
             current = p;
+            openFor = anchor;
+            p.IsOpen = true;
+            Popups.Watch(shadowHost, 24, Window.GetWindow(anchor) is DockWindow, Outside);
         }
 
-        public static void CloseAll()
+        static void Outside()
         {
-            if (current != null) { current.IsOpen = false; current = null; }
+            closedFor = openFor;
+            closedAt = DateTime.UtcNow;
+            Drop();
+        }
+
+        static void Drop()
+        {
+            var p = current;
+            current = null; openFor = null;
+            Popups.Form = Popups.Pinned = false;
+            if (p != null) p.IsOpen = false;
+        }
+
+        public static void CloseAll() { closedFor = null; Drop(); }
+
+        // campo de texto dentro de um painel. O painel nasce sem foco (o Dock nunca ativa): o clique no campo pede o teclado
+        public static Border Field(string value, string hint, Action enter, out TextBox made)
+        {
+            var box = new TextBox { Style = (Style)Application.Current.Resources["Bare"], Text = value, FontFamily = Theme.Font, FontSize = 13, Foreground = Theme.TextBrush, VerticalAlignment = VerticalAlignment.Center };
+            var ph = Ui.Text(hint, 13, Theme.WeakBrush, FontWeights.Normal);
+            ph.IsHitTestVisible = false; ph.VerticalAlignment = VerticalAlignment.Center; ph.Margin = new Thickness(2, 0, 0, 0);
+            ph.Visibility = value.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            box.TextChanged += delegate { ph.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
+            box.KeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Enter && enter != null) { e.Handled = true; enter(); } };
+            var g = new Grid();
+            g.Children.Add(ph); g.Children.Add(box);
+            var b = new Border { CornerRadius = new CornerRadius(10), Background = Theme.B(0xFFFFFF, 16), BorderBrush = Theme.B(0xFFFFFF, 30), BorderThickness = new Thickness(1), Padding = new Thickness(10, 7, 10, 7), Child = g, Cursor = Cursors.IBeam };
+            b.PreviewMouseLeftButtonDown += delegate { TakeKeyboard(box); };
+            made = box;
+            return b;
+        }
+
+        public static void TakeKeyboard(TextBox box)
+        {
+            var src = PresentationSource.FromVisual(box) as HwndSource;
+            if (src == null) return;
+            Native.SetForegroundWindow(src.Handle);
+            Keyboard.Focus(box);
         }
     }
 

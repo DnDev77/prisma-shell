@@ -382,7 +382,7 @@ namespace Prisma
         public static bool Running;
         public static DateTime EndsAt;
         public static TimeSpan Left = TimeSpan.FromMinutes(25), Total = TimeSpan.FromMinutes(25);
-        static bool fired;
+        static bool fired, ended;   // ended: acabou e ninguem clicou ainda (o widget fica piscando)
         readonly Path ring;
         readonly TextBlock time, label;
 
@@ -404,7 +404,7 @@ namespace Prisma
             col.Margin = new Thickness(h * 0.95, 0, 0, 0);
             g.Children.Add(col);
             Child = g;
-            MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Toggle(); Tick(); };
+            MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; if (ended) { ended = false; Left = Total; } else Toggle(); Tick(); };
             MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; ShowPopup(Options(), 280, 172); };
             Tick();
         }
@@ -417,7 +417,7 @@ namespace Prisma
             else
             {
                 if (Left <= TimeSpan.Zero) Left = Total;
-                EndsAt = DateTime.Now + Left; Running = true; fired = false;
+                EndsAt = DateTime.Now + Left; Running = true; fired = ended = false;
             }
         }
 
@@ -425,7 +425,7 @@ namespace Prisma
         {
             Config.S.TimerMinutes = minutes; Config.Save();
             Total = Left = TimeSpan.FromMinutes(minutes);
-            EndsAt = DateTime.Now + Left; Running = true; fired = false;
+            EndsAt = DateTime.Now + Left; Running = true; fired = ended = false;
         }
 
         public override void Tick()
@@ -434,17 +434,18 @@ namespace Prisma
             if (left < TimeSpan.Zero) left = TimeSpan.Zero;
             if (Running && left == TimeSpan.Zero && !fired)
             {
-                fired = true; Running = false; Left = TimeSpan.Zero;
+                fired = ended = true; Running = false; Left = TimeSpan.Zero;
                 try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
                 if (Island.Instance != null)
                     Island.Instance.ShowToast("Tempo de foco concluído", (int)Total.TotalMinutes + " min focado. Respira um pouco.", "\uE916", false, 30, 470,
                         new ToastButton("+5 min", false, delegate { Total = TimeSpan.FromMinutes(5); Left = Total; Toggle(); }),
-                        new ToastButton("Ok", true, null));
+                        new ToastButton("Ok", true, delegate { ended = false; Left = Total; }));
             }
             time.Text = ((int)left.TotalMinutes).ToString("00") + ":" + left.Seconds.ToString("00");
             label.Text = Running ? "foco" : (left == TimeSpan.Zero ? "concluído" : (left == Total ? "toque p/ focar" : "pausado"));
             double frac = Total.TotalSeconds > 0 ? 1 - left.TotalSeconds / Total.TotalSeconds : 0;
             ring.Data = Arc(ring.Width, frac);
+            Call(ended, Theme.AccentRgb);
         }
 
         static Geometry Arc(double size, double frac)

@@ -225,8 +225,29 @@ namespace Prisma
         // HWND_TOPMOST de novo, sem mover, redimensionar nem ativar
         public void Raise()
         {
-            if (hwnd == IntPtr.Zero || !IsVisible || fullscreen) return;
+            if (hwnd == IntPtr.Zero || !IsVisible || fullscreen || Popups.AnyOpen) return;
             Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
+        }
+
+        // some enquanto a barra de layouts esta no topo do mesmo monitor (as duas ocupam o mesmo lugar).
+        // Devolve true quando acabou de sair da frente: quem chamou espera um instante antes de fotografar o fundo
+        bool yielding;
+        public bool Yield(bool on, RECT mon)
+        {
+            if (on == yielding || (on && (!IsVisible || mon.Left != monitor.Left || mon.Top != monitor.Top))) return false;
+            yielding = on;
+            if (on) { if (mode == Mode.Expanded) Collapse(); root.BeginAnimation(OpacityProperty, null); root.Opacity = 0; }
+            else root.BeginAnimation(OpacityProperty, Ui.Anim(1, 160, Ui.EaseOut));
+            return on;
+        }
+
+        // sai da tela na hora da captura
+        public void StepAside(bool on) { Yield(on, monitor); }
+
+        public void AddToShelf(string file)
+        {
+            if (!Shelf.Contains(file)) Shelf.Add(file);
+            RenderShelf();
         }
 
         // ------------------------------------------------------------ posicao (arrastavel)
@@ -611,7 +632,8 @@ namespace Prisma
             shelfTab = new Grid { Margin = new Thickness(26, 46, 26, 16), Visibility = Visibility.Collapsed };
             var drop = new Border { CornerRadius = new CornerRadius(16), BorderBrush = Theme.B(0xFFFFFF, 46), BorderThickness = new Thickness(1.2), Background = Theme.B(0xFFFFFF, 8) };
             var shelfGrid = new Grid();
-            shelfHint = Ui.Text("Arraste arquivos para cá e leve-os para onde quiser", 13, Theme.SubBrush, FontWeights.Medium);
+            shelfHint = Ui.Text("Arraste arquivos para cá\ne leve-os para onde quiser", 13, Theme.SubBrush, FontWeights.Medium);
+            shelfHint.TextAlignment = TextAlignment.Center;
             shelfHint.HorizontalAlignment = HorizontalAlignment.Center;
             shelfHint.VerticalAlignment = VerticalAlignment.Center;
             shelfGrid.Children.Add(shelfHint);
@@ -621,6 +643,17 @@ namespace Prisma
             clear.HorizontalAlignment = HorizontalAlignment.Right; clear.VerticalAlignment = VerticalAlignment.Bottom; clear.Margin = new Thickness(0, 0, 10, 8);
             shelfGrid.Children.Add(clear);
             drop.Child = shelfGrid;
+            // captura e gravacao de tela
+            shelfTab.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(222) });
+            shelfTab.ColumnDefinitions.Add(new ColumnDefinition());
+            var shots = new UniformGrid2(2);
+            shots.Add(ShotButton("\uE7F4", "Capturar tela", "Foto do monitor onde está o mouse", Capture.Screen));
+            shots.Add(ShotButton("\uE7A8", "Capturar área", "Arraste para escolher o pedaço da tela", Capture.Area));
+            shots.Add(ShotButton("\uE714", "Gravar tela", "Vídeo do monitor onde está o mouse, com o som do PC", Capture.RecordScreen));
+            shots.Add(ShotButton("\uE123", "Gravar área", "Vídeo só do pedaço da tela que você escolher", Capture.RecordArea));
+            shelfTab.Children.Add(shots.Panel);
+            Grid.SetColumn(drop, 1);
+            drop.Margin = new Thickness(6, 0, 0, 0);
             shelfTab.Children.Add(drop);
             expanded.Children.Add(shelfTab);
 
@@ -661,6 +694,17 @@ namespace Prisma
             var b = Ui.Button(host, 14, Theme.B(0xFFFFFF, 14), Theme.B(0xFFFFFF, 32), delegate { Collapse(); Agents.NewSession(claude ? "claude" : "codex", null); });
             b.Margin = new Thickness(0, 0, 0, 6);
             b.ToolTip = "Nova sessão no projeto mais recente";
+            return b;
+        }
+
+        Border ShotButton(string glyph, string text, string tip, Action run)
+        {
+            var col = Ui.Col(Ui.Glyph(glyph, 16, Theme.AccentLightBrush), Ui.M(Ui.Text(text, 11.5, Theme.TextBrush, FontWeights.SemiBold), 0, 6, 0, 0));
+            foreach (FrameworkElement e in col.Children) e.HorizontalAlignment = HorizontalAlignment.Center;
+            col.VerticalAlignment = VerticalAlignment.Center;
+            var b = Ui.Button(col, 14, Theme.B(0xFFFFFF, 14), Theme.B(0xFFFFFF, 34), delegate { Collapse(); run(); });
+            b.Margin = new Thickness(0, 0, 6, 6);
+            b.ToolTip = tip;
             return b;
         }
 
@@ -1204,7 +1248,7 @@ namespace Prisma
         // ------------------------------------------------------------ mouse / hover
         void Poll()
         {
-            if (!IsVisible || moving) return;
+            if (!IsVisible || moving || yielding) return;
             POINT p;
             Native.GetCursorPos(out p);
             double x = p.X / scale - Left, y = p.Y / scale - Top;

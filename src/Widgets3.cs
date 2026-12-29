@@ -61,7 +61,9 @@ namespace Prisma
         public static int Code = -1;
         public static bool Day = true;
         public static string Place;
-        public static readonly List<double[]> Daily = new List<double[]>();   // [codigo, max, min]
+        public static double Feels = double.NaN, Humidity = double.NaN, Wind = double.NaN;
+        public static readonly List<double[]> Daily = new List<double[]>();   // [codigo, max, min, chance de chuva %]
+        public static readonly List<double[]> Hourly = new List<double[]>();  // [hora, temperatura, codigo, dia 0/1], de 3 em 3 horas a partir de agora
         public static DateTime Fetched = DateTime.MinValue;
         public static string Error;
         public static event Action Updated;
@@ -84,7 +86,8 @@ namespace Prisma
             {
                 string err = null, place = null;
                 double temp = double.NaN; int code = -1; bool day = true;
-                var daily = new List<double[]>();
+                double feels = double.NaN, humidity = double.NaN, wind = double.NaN;
+                var daily = new List<double[]>(); var hourly = new List<double[]>();
                 try
                 {
                     ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
@@ -98,18 +101,25 @@ namespace Prisma
                         double lat = Convert.ToDouble(first["latitude"], Inv), lon = Convert.ToDouble(first["longitude"], Inv);
                         place = first.ContainsKey("name") ? Convert.ToString(first["name"]) : city;
                         string url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat.ToString(Inv) + "&longitude=" + lon.ToString(Inv) +
-                            "&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5";
+                            "&current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m&hourly=temperature_2m,weather_code,is_day&forecast_hours=19" +
+                            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7";
                         var fc = Js.DeserializeObject(wc.DownloadString(url)) as Dictionary<string, object>;
                         var cur = fc["current"] as Dictionary<string, object>;
                         temp = Convert.ToDouble(cur["temperature_2m"], Inv);
                         code = Convert.ToInt32(cur["weather_code"], Inv);
                         day = Convert.ToInt32(cur["is_day"], Inv) == 1;
+                        feels = Num(cur, "apparent_temperature"); humidity = Num(cur, "relative_humidity_2m"); wind = Num(cur, "wind_speed_10m");
+                        var hs = fc["hourly"] as Dictionary<string, object>;
+                        var ht = hs["time"] as object[]; var hc = hs["temperature_2m"] as object[]; var hw = hs["weather_code"] as object[]; var hd = hs["is_day"] as object[];
+                        for (int i = 0; i < ht.Length && hourly.Count < 6; i += 3)
+                            hourly.Add(new[] { (double)DateTime.Parse((string)ht[i], Inv).Hour, Convert.ToDouble(hc[i], Inv), Convert.ToDouble(hw[i], Inv), Convert.ToDouble(hd[i], Inv) });
                         var d = fc["daily"] as Dictionary<string, object>;
                         var codes = d["weather_code"] as object[];
                         var max = d["temperature_2m_max"] as object[];
                         var min = d["temperature_2m_min"] as object[];
+                        var rain = d["precipitation_probability_max"] as object[];
                         for (int i = 0; codes != null && i < codes.Length; i++)
-                            daily.Add(new[] { Convert.ToDouble(codes[i], Inv), Convert.ToDouble(max[i], Inv), Convert.ToDouble(min[i], Inv) });
+                            daily.Add(new[] { Convert.ToDouble(codes[i], Inv), Convert.ToDouble(max[i], Inv), Convert.ToDouble(min[i], Inv), rain != null && rain[i] != null ? Convert.ToDouble(rain[i], Inv) : 0 });
                     }
                 }
                 catch (Exception ex) { err = ex.Message; }
@@ -122,13 +132,17 @@ namespace Prisma
                     if (err == null)
                     {
                         Temp = temp; Code = code; Day = day; Place = place;
+                        Feels = feels; Humidity = humidity; Wind = wind;
                         Daily.Clear(); Daily.AddRange(daily);
+                        Hourly.Clear(); Hourly.AddRange(hourly);
                     }
                     else Log.Write("clima: " + err);
                     var h = Updated; if (h != null) h();
                 });
             });
         }
+
+        static double Num(Dictionary<string, object> d, string k) { object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToDouble(v, Inv) : double.NaN; }
 
         public static string Text(int c)
         {
@@ -174,13 +188,13 @@ namespace Prisma
             Grid.SetColumn(right, 1);
             g.Children.Add(right);
             Child = g;
-            Weather.Updated += Draw;
+            Loaded += delegate { Weather.Updated -= Draw; Weather.Updated += Draw; Draw(); };
+            Unloaded += delegate { Weather.Updated -= Draw; };
             MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
-                if (!Weather.Configured) { CustomizeWindow.Open("Ajustes"); return; }
                 Weather.Refresh(false);
-                ShowPopup(Details(), 320, 300);
+                ShowPopup(new WeatherPanel(), WeatherPanel.W, WeatherPanel.H);
             };
             Draw();
             Weather.Refresh(false);
@@ -199,23 +213,103 @@ namespace Prisma
             line1.Text = Weather.Text(Weather.Code);
             line2.Text = Weather.Place ?? Config.S.WeatherCity;
         }
+    }
 
-        static FrameworkElement Details()
+    // painel do Clima: agora, proximas horas, a semana e a cidade
+    class WeatherPanel : Grid
+    {
+        public const double W = 340, H = 470;
+        static readonly CultureInfo Br = new CultureInfo("pt-BR");
+        bool editing;
+
+        public WeatherPanel()
+        {
+            editing = !Weather.Configured;
+            Action refresh = delegate { if (!editing) Draw(); };
+            Loaded += delegate { Weather.Updated += refresh; Popups.Form = editing; };
+            Unloaded += delegate { Weather.Updated -= refresh; };
+            Draw();
+        }
+
+        void Draw()
+        {
+            Popups.Form = editing && IsLoaded;
+            Children.Clear();
+            Children.Add(editing ? City() : Forecast());
+        }
+
+        static string Deg(double v) { return double.IsNaN(v) ? "--" : Math.Round(v).ToString("0", Br) + "°"; }
+
+        UIElement City()
+        {
+            var root = WPop.Root();
+            root.Children.Add(Ui.Display("Clima", 16, Theme.TextBrush, FontWeights.SemiBold));
+            root.Children.Add(Ui.M(Ui.Text("De qual cidade?", 13, Theme.SubBrush, FontWeights.Medium), 0, 6, 0, 12));
+            TextBox box = null;
+            Action save = delegate
+            {
+                string c = box.Text.Trim();
+                if (c.Length == 0) return;
+                Config.S.WeatherCity = c; Config.Save();
+                Weather.Temp = double.NaN; Weather.Error = null; Weather.Place = null; Weather.Daily.Clear(); Weather.Hourly.Clear();
+                Weather.Refresh(true);
+                editing = false; Draw();
+            };
+            root.Children.Add(GlassPopup.Field(Config.S.WeatherCity ?? "", "ex.: São Paulo", delegate { save(); }, out box));
+            var bs = new List<Border> { WPop.Btn("Salvar", true, delegate { save(); }) };
+            if (Weather.Configured) bs.Add(WPop.Btn("Voltar", false, delegate { editing = false; Draw(); }));
+            root.Children.Add(WPop.Buttons(bs.ToArray()));
+            return root;
+        }
+
+        UIElement Forecast()
         {
             var root = WPop.Root();
             root.Children.Add(WPop.Caps(Weather.Place ?? Config.S.WeatherCity));
-            var big = Ui.Row(Ui.Display(double.IsNaN(Weather.Temp) ? "--" : Math.Round(Weather.Temp) + "°", 44, Theme.TextBrush, FontWeights.SemiBold),
-                Ui.M(Ui.VCenter(Ui.Text(Weather.Code >= 0 ? Weather.Text(Weather.Code) : "", 14, Theme.SubBrush, FontWeights.Medium)), 12, 0, 0, 0));
-            root.Children.Add(big);
-            var br = new CultureInfo("pt-BR");
-            for (int i = 0; i < Weather.Daily.Count; i++)
+            if (double.IsNaN(Weather.Temp))
             {
-                var d = Weather.Daily[i];
-                string name = i == 0 ? "Hoje" : DateTime.Today.AddDays(i).ToString("dddd", br);
-                name = char.ToUpper(name[0]) + name.Substring(1).Replace("-feira", "");
-                root.Children.Add(WPop.Line(name + "  ·  " + Weather.Text((int)d[0]), Math.Round(d[1]) + "° / " + Math.Round(d[2]) + "°", null));
+                var t = Ui.Text(Weather.Error == null ? "Buscando a previsão…" : Weather.Error.StartsWith("cidade") ? "Não achei essa cidade. Confira o nome." : "Sem conexão com a previsão do tempo.", 13, Theme.SubBrush, FontWeights.Medium);
+                t.TextWrapping = TextWrapping.Wrap;
+                root.Children.Add(t);
             }
-            root.Children.Add(WPop.Buttons(WPop.Btn("Trocar cidade", false, WPop.Settings), WPop.Btn("Atualizar", false, delegate { Weather.Refresh(true); GlassPopup.CloseAll(); })));
+            else
+            {
+                var side = Ui.Col(Ui.Text(Weather.Text(Weather.Code), 14, Theme.TextBrush, FontWeights.SemiBold),
+                    Ui.M(Ui.Text("Sensação " + Deg(Weather.Feels) + "  ·  Umidade " + Math.Round(Weather.Humidity) + "%", 11.5, Theme.SubBrush, FontWeights.Medium), 0, 3, 0, 0),
+                    Ui.Text("Vento " + Math.Round(Weather.Wind) + " km/h", 11.5, Theme.SubBrush, FontWeights.Medium));
+                side.VerticalAlignment = VerticalAlignment.Center;
+                root.Children.Add(Ui.Row(Ui.Display(Deg(Weather.Temp), 46, Theme.TextBrush, FontWeights.SemiBold), Ui.M(side, 14, 0, 0, 0)));
+
+                var hours = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new Thickness(0, 12, 0, 6) };
+                for (int i = 0; i < Weather.Hourly.Count; i++)
+                {
+                    var h = Weather.Hourly[i];
+                    var col = Ui.Col(Ui.Text(i == 0 ? "agora" : h[0].ToString("0") + "h", 11, Theme.WeakBrush, FontWeights.SemiBold),
+                        Ui.M(Ui.Glyph(Weather.Glyph((int)h[2], h[3] > 0), 15, Theme.AccentLightBrush), 0, 6, 0, 6), Ui.Text(Deg(h[1]), 12.5, Theme.TextBrush, FontWeights.SemiBold));
+                    foreach (FrameworkElement e in col.Children) e.HorizontalAlignment = HorizontalAlignment.Center;
+                    hours.Children.Add(col);
+                }
+                root.Children.Add(new Border { Height = 1, Background = Theme.B(0xFFFFFF, 20), Margin = new Thickness(0, 10, 0, 0) });
+                root.Children.Add(hours);
+                root.Children.Add(new Border { Height = 1, Background = Theme.B(0xFFFFFF, 20), Margin = new Thickness(0, 0, 0, 6) });
+                for (int i = 0; i < Weather.Daily.Count; i++)
+                {
+                    var d = Weather.Daily[i];
+                    string name = i == 0 ? "Hoje" : DateTime.Today.AddDays(i).ToString("dddd", Br).Replace("-feira", "");
+                    var g = new Grid { Height = 28 };
+                    foreach (double cw in new[] { 74.0, 28, 0, 46, 72 }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = cw > 0 ? new GridLength(cw) : new GridLength(1, GridUnitType.Star) });
+                    var cells = new[]
+                    {
+                        Ui.Text(char.ToUpper(name[0], Br) + name.Substring(1), 12.5, Theme.TextBrush, FontWeights.SemiBold), Ui.Glyph(Weather.Glyph((int)d[0], true), 13, Theme.AccentLightBrush),
+                        Ui.Text(Weather.Text((int)d[0]), 12, Theme.SubBrush, FontWeights.Medium), Ui.Text(d[3] >= 10 ? Math.Round(d[3]) + "%" : "", 11.5, Theme.B(0x6CC4FF, 255), FontWeights.SemiBold),
+                        Ui.Text(Deg(d[1]) + " / " + Deg(d[2]), 12.5, Theme.TextBrush, FontWeights.SemiBold)
+                    };
+                    cells[4].HorizontalAlignment = HorizontalAlignment.Right;
+                    for (int k = 0; k < cells.Length; k++) { cells[k].VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(cells[k], k); g.Children.Add(cells[k]); }
+                    root.Children.Add(g);
+                }
+            }
+            root.Children.Add(WPop.Buttons(WPop.Btn("Trocar cidade", false, delegate { editing = true; Draw(); }), WPop.Btn("Atualizar", false, delegate { Weather.Refresh(true); })));
             return root;
         }
     }

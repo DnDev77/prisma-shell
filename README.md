@@ -24,11 +24,13 @@
 
 ## O que muda
 
-**Dock.** Substitui a barra de tarefas e flutua sobre as janelas, com desfoque real do que está atrás. Apps fixados, janelas abertas, lembretes e widgets no mesmo lugar. Clique com o direito para personalizar.
+**Dock.** Substitui a barra de tarefas e flutua sobre as janelas, com desfoque real do que está atrás. Apps fixados, janelas abertas, lembretes e widgets no mesmo lugar. Clique com o direito para personalizar e arraste os ícones para mudar a ordem.
 
 Com mais de um monitor, cada um tem o seu Dock e o seu lugar: embaixo, à esquerda, à direita ou sem Dock. De lado, os widgets viram quadrados do tamanho dos ícones. Se não couber tudo na tela, os ícones encolhem e os últimos widgets da lista ficam de fora só naquele monitor.
 
 **Busca no centro.** A tecla Windows abre a busca no meio da tela, não no canto. Acha apps, arquivos e configurações, faz contas, converte unidades e responde perguntas usando a IA de terminal que já está no seu PC: Claude Code, Codex, Gemini CLI, Copilot CLI, Qwen Code ou um modelo local do Ollama. Também dá para mandar a pergunta para o app de desktop do Claude ou do ChatGPT, já escrita. Sem nenhum deles, ela abre no navegador, no ChatGPT, no Claude ou no Perplexity.
+
+Clique com o direito num resultado, ou aperte a seta para a direita, para ver as opções: executar como administrador (`Ctrl+Shift+Enter`), fixar no Dock, mostrar no Explorador, copiar o caminho, abrir no terminal e desinstalar.
 
 ![Busca](docs/screens/search-answer.png)
 
@@ -39,9 +41,13 @@ Com mais de um monitor, cada um tem o seu Dock e o seu lugar: embaixo, à esquer
 
 **Home.** Ao chegar na área de trabalho, uma Home em tela cheia com a data, seus números do dia, os widgets que você escolher e a busca. O botão Personalizar troca widgets e layout ali mesmo, sem abrir outra janela.
 
-**Widgets.** Relógio, semana, clima, relógio mundial, contagem regressiva, lembretes, timer de foco, agentes de IA, contribuições do GitHub, Git do projeto, tocando agora, servidores locais, desempenho, rede, disco, bateria e nota rápida. Ficam no Dock, na Home ou nos dois.
+**Widgets.** Relógio, semana, clima, relógio mundial, contagem regressiva, lembretes, timer de foco, agentes de IA, contribuições do GitHub, Git do projeto, tocando agora, servidores locais (aparece quando há um rodando), desempenho, rede, disco, bateria e nota rápida. Ficam no Dock, na Home ou nos dois.
 
-**Cor de destaque.** Violeta, azul, ciano, verde, âmbar, laranja, rosa, grafite ou qualquer hexadecimal. Uma cor só, aplicada no shell inteiro e nos papéis de parede do Prisma, que são refeitos na cor nova.
+**Agenda e alarmes.** Clique no relógio para ver o mês, criar alarmes e conectar o Google Agenda pelo endereço secreto iCal: os eventos aparecem no calendário, com aviso 10 minutos antes.
+
+**Capturar e gravar.** Na aba Bandeja da Ilha: foto da tela ou de uma área, e gravação em MP4 com o som do PC.
+
+**Cor de destaque.** Violeta, azul, ciano, verde, âmbar, laranja, rosa, grafite ou qualquer outra, na roda de cores ou em hexadecimal. Uma cor só, aplicada no shell inteiro e nos papéis de parede do Prisma, que são refeitos na cor nova.
 
 ![Cor de destaque](docs/screens/customize-settings.png)
 
@@ -51,7 +57,7 @@ Com mais de um monitor, cada um tem o seu Dock e o seu lugar: embaixo, à esquer
 
 ![Prisma Hub](docs/screens/hub.png)
 
-E mais: wallpapers próprios (inclusive vídeo), notificações no mesmo estilo da busca, troca de janelas com prévia e um modo jogo que tira tudo da frente.
+E mais: wallpapers próprios (quatro animados, ou um vídeo seu), notificações no mesmo estilo da busca, troca de janelas com prévia e um modo jogo que tira tudo da frente.
 
 ## Instalar
 
@@ -88,7 +94,7 @@ Para ver o que seria alterado sem mudar nada:
 
 Para a ilha saber o que os agentes estão fazendo, o Prisma Shell adiciona ganchos no `~/.claude/settings.json` (hooks) e no `~/.codex/config.toml` (notify), além de uma linha no seu perfil do PowerShell para avisar quando um comando longo termina. Tudo isso pode ser desligado em Personalizar, Ajustes, e sai no desinstalar.
 
-Nada é enviado para servidores do Prisma. Não existe servidor do Prisma. As perguntas da busca vão para a CLI, o app ou o site de IA que você escolheu em Personalizar, Ajustes, Assistente, com a sua conta. As outras CLIs (Gemini, Copilot, Qwen, OpenCode, Cursor Agent, Aider) e os apps de desktop do Claude e do ChatGPT são só detectados pelo processo: nenhum arquivo deles é alterado. O widget Clima manda só o nome da cidade para o Open-Meteo.
+Nada é enviado para servidores do Prisma. Não existe servidor do Prisma. As perguntas da busca vão para a CLI, o app ou o site de IA que você escolheu em Personalizar, Ajustes, Assistente, com a sua conta. As outras CLIs (Gemini, Copilot, Qwen, OpenCode, Cursor Agent, Aider) e os apps de desktop do Claude e do ChatGPT são só detectados pelo processo: nenhum arquivo deles é alterado. O widget Clima manda só o nome da cidade para o Open-Meteo. O endereço da sua agenda fica cifrado no PC, com a sua conta do Windows, e só é usado para baixar os eventos do próprio servidor da agenda.
 
 ![Ajustes de IA](docs/screens/customize-ai.png)
 

@@ -59,9 +59,14 @@ namespace Prisma
                 string f = new[] { ".jpg", ".png" }.Select(e => Path.Combine(dir, n[0] + e)).FirstOrDefault(File.Exists);
                 if (f != null) list.Add(new WallpaperItem { Name = n[1], Kind = "image", File = f });
             }
-            var first = list.FirstOrDefault();
-            if (first != null) list.Insert(1, new WallpaperItem { Name = "Horizonte vivo", Kind = "live", File = first.File });
-            return list;
+            // cada imagem tem a sua versao animada (o efeito sai do nome do arquivo, em WallpaperHost)
+            var live = new[] { "Horizonte vivo", "Luzes", "Vaga-lumes", "Aurora viva" };
+            for (int i = 0; i < Names.Length; i++)
+            {
+                var img = list.FirstOrDefault(x => Path.GetFileNameWithoutExtension(x.File) == Names[i][0]);
+                if (img != null) list.Add(new WallpaperItem { Name = live[i], Kind = "live", File = img.File });
+            }
+            return list.OrderBy(x => x.Kind == "live" ? 0 : 1).ToList();
         }
 
         public static bool IsCurrent(WallpaperItem w)
@@ -175,7 +180,7 @@ namespace Prisma
             {
                 try { using (var key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop")) { var v = key != null ? key.GetValue("WallPaper") as string : null; if (!string.IsNullOrEmpty(v) && File.Exists(v)) f = v; } } catch { }
             }
-            if (f == null) { var b = BuiltIn().FirstOrDefault(); if (b != null) f = b.File; }
+            if (f == null) { var b = BuiltIn().FirstOrDefault(x => x.Kind == "image"); if (b != null) f = b.File; }
             if (f == null) return null;
             string key2 = f + "|" + width;
             if (key2 != thumbKey) { thumbCache = Thumb(f, width); thumbKey = key2; }
@@ -258,7 +263,122 @@ namespace Prisma
             var rnd = new Random(7);
             RECT work;
             RECT mon = Native.PrimaryMonitor(out work);
-            double W = mon.Width / App.Scale, H = mon.Height / App.Scale;
+            Animate(c, Path.GetFileNameWithoutExtension(file), mon.Width / App.Scale, mon.Height / App.Scale, rnd, boards);
+        }
+
+        // para conferir o efeito sem pendurar a janela na area de trabalho
+        internal static FrameworkElement Preview(string file, double w, double h, List<Storyboard> boards)
+        {
+            var g = new Grid { Width = w, Height = h, ClipToBounds = true };
+            g.Children.Add(new Image { Source = Wallpapers.Thumb(file, 1600), Stretch = Stretch.UniformToFill });
+            var c = new Canvas();
+            g.Children.Add(c);
+            Animate(c, Path.GetFileNameWithoutExtension(file), w, h, new Random(7), boards);
+            return g;
+        }
+
+        static void Loop(List<Storyboard> boards, UIElement el, string path, double from, double to, double seconds, double begin, int fps)
+        {
+            var a = new DoubleAnimation(from, to, TimeSpan.FromSeconds(seconds)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
+            var sb = new Storyboard { RepeatBehavior = RepeatBehavior.Forever, AutoReverse = true };
+            Storyboard.SetTarget(a, el); Storyboard.SetTargetProperty(a, new PropertyPath(path));
+            sb.Children.Add(a);
+            Timeline.SetDesiredFrameRate(sb, fps);
+            sb.BeginTime = TimeSpan.FromSeconds(-begin);   // cada um comeca num ponto diferente do ciclo
+            boards.Add(sb);
+        }
+
+        static Brush Glow(uint rgb, byte core, double mid)
+        {
+            var g = new RadialGradientBrush();
+            g.GradientStops.Add(new GradientStop(Theme.C(rgb, core), 0));
+            g.GradientStops.Add(new GradientStop(Theme.C(rgb, (byte)(core * 0.35)), mid));
+            g.GradientStops.Add(new GradientStop(Theme.C(rgb, 0), 1));
+            g.Freeze();
+            return g;
+        }
+
+        static void Animate(Canvas c, string name, double W, double H, Random rnd, List<Storyboard> boards)
+        {
+            if (name == "prisma-aurora") { Aurora(c, W, H, rnd, boards); Stars(c, W, H, rnd, boards, 60); }
+            else if (name == "prisma-prism") Lights(c, W, H, rnd, boards);
+            else if (name == "prisma-graphite") Fireflies(c, W, H, rnd, boards);
+            else Horizon(c, W, H, rnd, boards);
+        }
+
+        // cortinas de luz balancando no ceu
+        static void Aurora(Canvas c, double W, double H, Random rnd, List<Storyboard> boards)
+        {
+            var tones = new[] { Theme.AccentRgb, Theme.AccentLightRgb, Theme.Mix(Theme.AccentRgb, 0x38E8C6, 0.6), Theme.AccentSoftRgb, Theme.Mix(Theme.AccentLightRgb, 0x4FA8FF, 0.5) };
+            for (int i = 0; i < 9; i++)
+            {
+                double w = W * (0.14 + rnd.NextDouble() * 0.14), h = H * (0.42 + rnd.NextDouble() * 0.3), x = W * (i / 8.0) - w / 2;
+                uint tone = tones[i % tones.Length];
+                var fill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+                fill.GradientStops.Add(new GradientStop(Theme.C(tone, 0), 0));
+                fill.GradientStops.Add(new GradientStop(Theme.C(tone, 60), 0.5));
+                fill.GradientStops.Add(new GradientStop(Theme.C(tone, 120), 0.82));
+                fill.GradientStops.Add(new GradientStop(Theme.C(tone, 0), 1));
+                fill.Freeze();
+                var side = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+                foreach (var s in new[] { new[] { 0.0, 0 }, new[] { 0.5, 255 }, new[] { 1.0, 0 } }) side.GradientStops.Add(new GradientStop(Color.FromArgb((byte)s[1], 0, 0, 0), s[0]));
+                side.Freeze();
+                var p = new Rectangle { Width = w, Height = h, Fill = fill, OpacityMask = side, IsHitTestVisible = false, RenderTransformOrigin = new Point(0.5, 0) };
+                p.RenderTransform = new TransformGroup { Children = { new ScaleTransform(), new SkewTransform(), new TranslateTransform() } };
+                Canvas.SetLeft(p, x); Canvas.SetTop(p, -H * 0.04);
+                c.Children.Add(p);
+                Loop(boards, p, "RenderTransform.Children[2].X", -W * 0.05, W * 0.05, 11 + rnd.NextDouble() * 9, rnd.NextDouble() * 20, 24);
+                Loop(boards, p, "RenderTransform.Children[1].AngleX", -9, 9, 8 + rnd.NextDouble() * 7, rnd.NextDouble() * 15, 24);
+                Loop(boards, p, "RenderTransform.Children[0].ScaleY", 0.8, 1.2, 7 + rnd.NextDouble() * 6, rnd.NextDouble() * 12, 24);
+                Loop(boards, p, "Opacity", 0.25, 1, 5 + rnd.NextDouble() * 5, rnd.NextDouble() * 10, 20);
+            }
+        }
+
+        // circulos de luz desfocados subindo devagar
+        static void Lights(Canvas c, double W, double H, Random rnd, List<Storyboard> boards)
+        {
+            var tones = new[] { Theme.AccentRgb, Theme.AccentLightRgb, Theme.AccentSoftRgb, Theme.Mix(Theme.AccentRgb, 0xFFFFFF, 0.5) };
+            for (int i = 0; i < 26; i++)
+            {
+                double s = H * (0.03 + Math.Pow(rnd.NextDouble(), 2) * 0.2);
+                uint tone = tones[rnd.Next(tones.Length)];
+                var e = new Ellipse { Width = s, Height = s, Fill = Glow(tone, (byte)(30 + rnd.Next(60)), 0.82), IsHitTestVisible = false, RenderTransform = new TranslateTransform() };
+                Canvas.SetLeft(e, rnd.NextDouble() * W - s / 2); Canvas.SetTop(e, 0);
+                c.Children.Add(e);
+                double secs = 34 + rnd.NextDouble() * 40;
+                var up = new DoubleAnimation(H + s * 0.2, -s * 1.2, TimeSpan.FromSeconds(secs));
+                var sb = new Storyboard { RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromSeconds(-rnd.NextDouble() * secs) };
+                Storyboard.SetTarget(up, e); Storyboard.SetTargetProperty(up, new PropertyPath("RenderTransform.Y"));
+                sb.Children.Add(up);
+                Timeline.SetDesiredFrameRate(sb, 30);
+                boards.Add(sb);
+                Loop(boards, e, "RenderTransform.X", -W * 0.02, W * 0.02, 6 + rnd.NextDouble() * 8, rnd.NextDouble() * 12, 30);
+                Loop(boards, e, "Opacity", 0.3, 1, 3 + rnd.NextDouble() * 4, rnd.NextDouble() * 6, 20);
+            }
+        }
+
+        // pontos de luz passeando, e o brilho atras do cubo respirando
+        static void Fireflies(Canvas c, double W, double H, Random rnd, List<Storyboard> boards)
+        {
+            double r = H * 0.42;
+            var halo = new Ellipse { Width = r * 2, Height = r * 2, Fill = Glow(Theme.AccentRgb, 70, 0.4), IsHitTestVisible = false };
+            Canvas.SetLeft(halo, W / 2 - r); Canvas.SetTop(halo, H * 0.47 - r);
+            c.Children.Add(halo);
+            Loop(boards, halo, "Opacity", 0.15, 1, 4.5, 0, 20);
+            for (int i = 0; i < 46; i++)
+            {
+                double s = 7 + Math.Pow(rnd.NextDouble(), 2) * 16;
+                var e = new Ellipse { Width = s, Height = s, Fill = Glow(i % 3 == 0 ? 0xFFFFFF : Theme.AccentLightRgb, 255, 0.28), IsHitTestVisible = false, RenderTransform = new TranslateTransform() };
+                Canvas.SetLeft(e, rnd.NextDouble() * W); Canvas.SetTop(e, rnd.NextDouble() * H);
+                c.Children.Add(e);
+                Loop(boards, e, "RenderTransform.X", -W * 0.05 * rnd.NextDouble(), W * 0.05 * rnd.NextDouble(), 7 + rnd.NextDouble() * 9, rnd.NextDouble() * 14, 30);
+                Loop(boards, e, "RenderTransform.Y", -H * 0.08 * rnd.NextDouble(), H * 0.08 * rnd.NextDouble(), 5 + rnd.NextDouble() * 8, rnd.NextDouble() * 12, 30);
+                Loop(boards, e, "Opacity", 0, 0.5 + rnd.NextDouble() * 0.5, 1.4 + rnd.NextDouble() * 3, rnd.NextDouble() * 5, 20);
+            }
+        }
+
+        static void Horizon(Canvas c, double W, double H, Random rnd, List<Storyboard> boards)
+        {
             // brilhos que derivam devagar
             for (int i = 0; i < 3; i++)
             {
@@ -282,8 +402,13 @@ namespace Prisma
                 Timeline.SetDesiredFrameRate(sb, 24);
                 boards.Add(sb);
             }
-            // estrelas piscando
-            for (int i = 0; i < 70; i++)
+            Stars(c, W, H, rnd, boards, 70);
+            Meteor(c, W, H, boards);
+        }
+
+        static void Stars(Canvas c, double W, double H, Random rnd, List<Storyboard> boards, int n)
+        {
+            for (int i = 0; i < n; i++)
             {
                 double s = 1 + Math.Pow(rnd.NextDouble(), 3) * 2.4;
                 var star = new Ellipse { Width = s, Height = s, Fill = Theme.B(0xF1EBFF, 255), IsHitTestVisible = false, Opacity = 0.2 };
@@ -297,7 +422,11 @@ namespace Prisma
                 Timeline.SetDesiredFrameRate(sb, 20);
                 boards.Add(sb);
             }
-            // estrela cadente de vez em quando
+        }
+
+        // estrela cadente de vez em quando
+        static void Meteor(Canvas c, double W, double H, List<Storyboard> boards)
+        {
             var meteor = new Rectangle { Width = 140, Height = 1.4, RadiusX = 0.7, RadiusY = 0.7, Opacity = 0, IsHitTestVisible = false };
             meteor.Fill = new LinearGradientBrush(Theme.C(0xFFFFFF, 0), Theme.C(0xE9E1FF, 230), 0);
             meteor.RenderTransform = new TransformGroup { Children = { new RotateTransform(28), new TranslateTransform() } };

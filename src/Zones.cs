@@ -84,6 +84,8 @@ namespace Prisma
             poll.Start();
         }
 
+        static int clearIn;
+
         static void Track()
         {
             if (dragging == IntPtr.Zero) { poll.Stop(); return; }
@@ -101,11 +103,13 @@ namespace Prisma
             else near = pt.Y <= (bar.Top + bar.ActualHeight) * s + 70 * s && Math.Abs(pt.X - cx) <= (bar.ActualWidth / 2 + 110) * s;
             if (!near)
             {
-                if (visible) HideAll();
+                HideAll();
                 return;
             }
             if (!visible)
             {
+                if (Island.Instance != null && Island.Instance.Yield(true, mon)) clearIn = 3;
+                if (clearIn-- > 0) return;   // a Ilha saiu da frente agora: espera a tela atualizar
                 if (bar == null) bar = new SnapBar();
                 bar.ShowAt(mon);
             }
@@ -144,6 +148,8 @@ namespace Prisma
         static void HideAll()
         {
             hotL = hotZ = -1;
+            clearIn = 0;
+            if (Island.Instance != null) Island.Instance.Yield(false, new RECT());
             if (bar != null && bar.IsVisible) bar.Hide();
             if (ghost != null && ghost.IsVisible) ghost.Hide();
         }

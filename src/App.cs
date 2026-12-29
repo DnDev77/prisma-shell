@@ -157,6 +157,7 @@ namespace Prisma
             AppIndex.Refresh();
             WindowTracker.Start();
             try { Media.Start(); } catch (Exception ex) { Log.Write("media: " + ex.Message); }
+            try { Alarms.Start(); Agenda.Start(); } catch (Exception ex) { Log.Write("alarmes: " + ex.Message); }
 
             Agents.Start();
             Usage.Start();

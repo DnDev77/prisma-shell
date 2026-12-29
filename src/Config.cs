@@ -92,12 +92,15 @@ namespace Prisma
         public string DockIndicator { get; set; }  // dot, bar, none (app aberto)
         public string DockCorners { get; set; }    // "" (o estilo decide), pill, soft, square
         public string DockMonitors { get; set; }   // all (um Dock por monitor), primary, mouse (segue o mouse)
+        public bool RecordSound { get; set; }      // gravacao de tela com o som do PC
+        public List<Alarm> Alarms { get; set; }
+        public List<string> Agendas { get; set; }  // enderecos iCal, cifrados com a conta do Windows (Agenda.cs)
         public Dictionary<string, string> DockPlaces { get; set; } // por monitor: bottom (padrao), left, right, off
 
         public Settings()
         {
             Pins = new List<PinItem>();
-            Widgets = new List<string> { "clock", "week", "reminder", "agents", "dev", "media", "volume" };
+            Widgets = new List<string> { "clock", "week", "reminder", "agents", "media", "volume", "weather" };
             Reminders = new List<Reminder>
             {
                 new Reminder { Label = "Beber água", Emoji = "💧", Minutes = 30, Enabled = true },
@@ -161,6 +164,9 @@ namespace Prisma
             DockCorners = "";
             DockMonitors = "all";
             DockPlaces = new Dictionary<string, string>();
+            RecordSound = true;
+            Alarms = new List<Alarm>();
+            Agendas = new List<string>();
         }
     }
 
@@ -207,6 +213,8 @@ namespace Prisma
                         if (s.MutedBanners == null) s.MutedBanners = new List<string>();
                         if (s.Snippets == null) s.Snippets = new List<string>();
                         if (s.DockPlaces == null) s.DockPlaces = new Dictionary<string, string>();
+                        if (s.Alarms == null) s.Alarms = new List<Alarm>();
+                        if (s.Agendas == null) s.Agendas = new List<string>();
                         if (s.IslandOff == null) s.IslandOff = new List<string>();
                         if (s.HomeWidgets == null) s.HomeWidgets = new Settings().HomeWidgets;
                         if (s.WorldClocks == null) s.WorldClocks = new Settings().WorldClocks;

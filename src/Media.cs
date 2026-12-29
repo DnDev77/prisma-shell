@@ -125,6 +125,64 @@ namespace Prisma
 
         static void Raise() { var h = Changed; if (h != null) h(); }
 
+        // ---- o app que esta tocando: Source e o AUMID ("Spotify.exe", "Chrome", "MSEdge", pacote da Store...)
+        public static bool Owns(string source, string exe, string aumid)
+        {
+            if (string.IsNullOrEmpty(source)) return false;
+            if (string.Equals(source, aumid, StringComparison.OrdinalIgnoreCase)) return true;
+            string name = Path.GetFileNameWithoutExtension(exe ?? "").ToLowerInvariant(), s = source.ToLowerInvariant();
+            if (name.Length == 0) return false;
+            if (s == "308046b0af4a39cb") return name == "firefox";
+            if (s.EndsWith(".exe")) return Path.GetFileNameWithoutExtension(s) == name;
+            if (s.Contains("!")) return name.Length > 3 && s.Contains(name);
+            return s == name || s.StartsWith(name + ".");   // "Chrome.UserData.Profile1", "Chrome._crx_..." (YouTube Music instalado)
+        }
+
+        static AudioApp PlayerAudio()
+        {
+            if (Current == null) return null;
+            string src = Current.Source;
+            foreach (var a in Audio.Apps())
+                if (Owns(src, a.Key, a.Icon != null && a.Icon.StartsWith("shell:AppsFolder\\") ? a.Icon.Substring(17) : null)) return a;
+            return null;
+        }
+
+        public static bool Muted
+        {
+            get
+            {
+                if (App.RenderOnly) return false;
+                var a = PlayerAudio();
+                if (a != null) return a.Muted;
+                float v; bool m;
+                return Audio.Read(out v, out m) && m;
+            }
+        }
+
+        // silencia so o player; sem achar a sessao dele, o som geral
+        public static void ToggleMute()
+        {
+            var a = PlayerAudio();
+            if (a != null) { a.Muted = !a.Muted; return; }
+            float v; bool m;
+            if (Audio.Read(out v, out m)) Audio.SetMuted(!m);
+        }
+
+        // traz a janela do Spotify, do navegador com o YouTube etc.; fechado na bandeja, abre o app de novo
+        public static void OpenPlayer()
+        {
+            if (Current == null) return;
+            string src = Current.Source, title = Current.Title;
+            var wins = WindowTracker.Windows.FindAll(w => Owns(src, w.Exe, w.Aumid));
+            var win = wins.Find(w => !string.IsNullOrEmpty(title) && (w.Title ?? "").IndexOf(title, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (win == null && wins.Count > 0) win = wins[0];
+            if (win != null) { WindowTracker.Activate(win.Hwnd); return; }
+            var app = AppIndex.FindByAumid(src);
+            if (app != null) { AppIndex.Launch(app.Target); return; }
+            var au = PlayerAudio();
+            if (au != null && au.Icon != null) AppIndex.Open(au.Icon, null);
+        }
+
         public static void PlayPause() { Do(0); }
         public static void Next() { Do(1); }
         public static void Previous() { Do(2); }

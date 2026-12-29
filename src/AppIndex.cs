@@ -279,6 +279,15 @@ namespace Prisma
         // ---------------------------------------------------------------- arquivos (indice do Windows Search)
         static bool searchBroken;
 
+        // O indice tem dois caminhos: o de exibicao vem traduzido ("C:\Usuários\x\Área de Trabalho") e nao existe no disco;
+        // o endereco ("file:C:/Users/x/Desktop/a.txt") e o de verdade.
+        static string RealPath(string url)
+        {
+            if (url == null || !url.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return null;
+            string p = url.Substring(5).Replace('/', '\\');
+            return File.Exists(p) || Directory.Exists(p) ? p : null;
+        }
+
         public static List<string> Files(string q, int max)
         {
             var res = new List<string>();
@@ -286,7 +295,7 @@ namespace Prisma
             try
             {
                 string safe = q.Replace("'", "''").Replace("\"", "");
-                string sql = "SELECT TOP " + max + " System.ItemPathDisplay FROM SystemIndex WHERE SCOPE='file:' AND CONTAINS(System.FileName, '\"" + safe + "*\"') ORDER BY System.DateModified DESC";
+                string sql = "SELECT TOP " + max + " System.ItemUrl FROM SystemIndex WHERE SCOPE='file:' AND CONTAINS(System.FileName, '\"" + safe + "*\"') ORDER BY System.DateModified DESC";
                 var task = Task.Factory.StartNew(delegate()
                 {
                     using (var cn = new OleDbConnection("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';"))
@@ -294,7 +303,7 @@ namespace Prisma
                         cn.Open();
                         using (var cmd = new OleDbCommand(sql, cn))
                         using (var r = cmd.ExecuteReader())
-                            while (r.Read()) { var s = r[0] as string; if (s != null) lock (res) res.Add(s); }
+                            while (r.Read()) { var s = RealPath(r[0] as string); if (s != null) lock (res) res.Add(s); }
                     }
                 });
                 if (!task.Wait(1500)) return new List<string>();
